@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-28T07:52:23Z",
+  "updated_at": "2026-11-28T20:07:26Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1634,7 +1634,7 @@
       "source": "Reuters",
       "source_url": "https://news.google.com/rss/articles/CBMirAFBVV95cUxPWHpfX3p2RFoxU2l0SGZVbVdSejdGYkc0NFpERWlxVEtab0pQbGd1NUtqQ3c0cXprdWItUF9fRmVVVElET3BNbklnbElwaC1UZ0xoNnd4dE9Wb2dFVDFGN2JyQ3YyUVhfTWxsNGFWNFNURG5kX1pMdVBtb2QyLXFMaXZPM0ZPdGdud1hWdHFuTEpNQXBtdUh6RmpWcW1jelhTU0JHdmp3dWphb0hB?oc=5",
       "headline": "Brent settles higher as mine strikes, refinery attack stoke Middle East supply concerns - Reuters",
-      "detected_at": "2026-11-28T07:52:22Z"
+      "detected_at": "2026-11-28T20:07:25Z"
     },
     {
       "event_id": "d6141be6fbdbbc39",
@@ -1665,6 +1665,21 @@
       "source_url": "https://news.google.com/rss/articles/CBMitgFBVV95cUxNM0MtUEhyd0J0Y3dueE1WRy0wOVhPOXlRc3VZQml2X1h2cEJyeVJYdVYwazlQSkNGMEhQUmctQ3dkTnFXdzhzZFFYZEZJRlJzUXdKdFlaSnRkcnd0cUk1cGsyNU9jM1ZYMWY3NnIwNk5mNm9ZYkJQcDVrS2xLbDItaU5lNy1aWE10S0U1eUpkR3czbFBTRDNxOTlJOXNHU0dUUHFrc3ozSlRQTlR2ZlE5V05DRndXdw?oc=5",
       "headline": "Iran strikes three oil tankers as it unveils new missile launcher - The Business Standard",
       "detected_at": "2026-11-28T07:52:22Z"
+    },
+    {
+      "event_id": "cf92f0283e3e7d75",
+      "kind": "point",
+      "date": "2026-11-27",
+      "label": "FOMC 利率政策重大变化",
+      "category": "利率",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.7,
+      "auto_generated": true,
+      "source": "Financial Times",
+      "source_url": "https://news.google.com/rss/articles/CBMihAFBVV95cUxNZ3IzVkhhUHhBeWN2cExXZ2RSTkx3UXRsZXNBeVluZ3VsbXRpb1FkNnVCQjBRRzVyMkdWUGF6SEV0b2xJSi1fb1JtRllkVUw4aExrZ3h6SGgxdy1Jbkt4dnNJTlZUMF9EcHMxdmNSdUZUdDBwRUJCRW9hR1hJaEEwdklicEw?oc=5",
+      "headline": "Kevin Warsh’s ‘good family fight’ could turn ugly - Financial Times",
+      "detected_at": "2026-11-28T20:07:24Z"
     }
   ],
   "scheduled_events": [

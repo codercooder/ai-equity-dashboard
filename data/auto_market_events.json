@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-28T20:07:26Z",
+  "updated_at": "2026-11-29T07:30:05Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1680,6 +1680,21 @@
       "source_url": "https://news.google.com/rss/articles/CBMihAFBVV95cUxNZ3IzVkhhUHhBeWN2cExXZ2RSTkx3UXRsZXNBeVluZ3VsbXRpb1FkNnVCQjBRRzVyMkdWUGF6SEV0b2xJSi1fb1JtRllkVUw4aExrZ3h6SGgxdy1Jbkt4dnNJTlZUMF9EcHMxdmNSdUZUdDBwRUJCRW9hR1hJaEEwdklicEw?oc=5",
       "headline": "Kevin Warsh’s ‘good family fight’ could turn ugly - Financial Times",
       "detected_at": "2026-11-28T20:07:24Z"
+    },
+    {
+      "event_id": "dd923bccbe6e68cd",
+      "kind": "point",
+      "date": "2026-11-28",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "Iran International",
+      "source_url": "https://news.google.com/rss/articles/CBMizgJBVV95cUxNM1lpUS1jandCV0JkREZvdDlXZjNQUDRVM2ttVzNENVFFWVB2YXVCMzR2Yl9tMlYwaVNyZWU2T1ZrU2F1QjBMX25PcWhwamliOVpkMlQyU3BVaVI2Q0FLTVBFVmVXYWpSeS1rMTItR0JBQ0VTd1pLd3h5N0NCc3VzcnRSTkszQUZ1WG54enlwdlVjM0gwRHJacHU5WXJydTRuT3B4TGlBVWYwX0xuc0hiYm8wQUc0NXlXbzhHT3NBb0xUNlN1Q0xrVFlWVnFxV2hHU1NKcGw1amwxM1BEdEJURTBfYVBKaTJRR3FkX1IzcjFLVjVpUnVjbWZLdFNLRHlUaGFFLUR2a2IxQWhwRUxDRmRlX19HQS1PMFI0MnJad1dFWk1qdHFiMHQ1UHM1bVE3anVXMDl0VjVsSk5JRGpMRkg2alFVZU5mZDU4QnZR?oc=5",
+      "headline": "Strait of Hormuz will close to US forever if it attacks again, Iran MP says - Iran International",
+      "detected_at": "2026-11-29T07:30:04Z"
     }
   ],
   "scheduled_events": [
@@ -1906,7 +1921,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 3,
+    "discovered_count": 2,
     "scheduled_count": 9,
     "failures": []
   }

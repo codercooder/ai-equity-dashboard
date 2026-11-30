@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-29T20:33:48Z",
+  "updated_at": "2026-11-30T08:27:22Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1694,7 +1694,37 @@
       "source": "Iran International",
       "source_url": "https://news.google.com/rss/articles/CBMizgJBVV95cUxNM1lpUS1jandCV0JkREZvdDlXZjNQUDRVM2ttVzNENVFFWVB2YXVCMzR2Yl9tMlYwaVNyZWU2T1ZrU2F1QjBMX25PcWhwamliOVpkMlQyU3BVaVI2Q0FLTVBFVmVXYWpSeS1rMTItR0JBQ0VTd1pLd3h5N0NCc3VzcnRSTkszQUZ1WG54enlwdlVjM0gwRHJacHU5WXJydTRuT3B4TGlBVWYwX0xuc0hiYm8wQUc0NXlXbzhHT3NBb0xUNlN1Q0xrVFlWVnFxV2hHU1NKcGw1amwxM1BEdEJURTBfYVBKaTJRR3FkX1IzcjFLVjVpUnVjbWZLdFNLRHlUaGFFLUR2a2IxQWhwRUxDRmRlX19HQS1PMFI0MnJad1dFWk1qdHFiMHQ1UHM1bVE3anVXMDl0VjVsSk5JRGpMRkg2alFVZU5mZDU4QnZR?oc=5",
       "headline": "Strait of Hormuz will close to US forever if it attacks again, Iran MP says - Iran International",
-      "detected_at": "2026-11-29T20:33:47Z"
+      "detected_at": "2026-11-30T08:27:21Z"
+    },
+    {
+      "event_id": "c57b1d2d5da9855a",
+      "kind": "point",
+      "date": "2026-11-29",
+      "label": "贸易 / 关税 / 出口管制冲击",
+      "category": "贸易",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.7,
+      "auto_generated": true,
+      "source": "Bloomberg.com",
+      "source_url": "https://news.google.com/rss/articles/CBMirgFBVV95cUxPWVRzQS1BZU4xQkxKWEowNjlfaW10WE9ndnlHeHNsRi1oZmZMQ1pNek9iLWtuVGtzQ3RMZUZUbXlHMFlXR2NSYVBaWHQzVzhGWlk4TWkzemZkUFpSNTN0SkU2X0V0Y3pOUzJTa3JDc1MwMzBtbVBYNk0xZFNNdXQwYUdvWG1tUnN2MHpIOUVqY3djUmctVE52U2NVS2N0c2k3bnNSSnhTT2xGLThMTkE?oc=5",
+      "headline": "US to Tighten Controls If Chips Reached China, Hassett Says - Bloomberg.com",
+      "detected_at": "2026-11-30T08:27:22Z"
+    },
+    {
+      "event_id": "3a985c91b6134867",
+      "kind": "point",
+      "date": "2026-11-30",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.7,
+      "auto_generated": true,
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMiqAFBVV95cUxOaDBBUkQwaXVlNW5GMmZqOVZBWWZDX1pKNnBTdWRDSVA4RWtWUkQ5ZEZyU3ZsOWVSdlVIZkVnb2pFQ2Y0U3NVLU1SNzBPdWxFd1d2aXg4M1BZTUREYlBHTUhQVzg0U0hoRUtlcmd1OGtWeVBjRGJBMXNsTG1oM1N4Y1gwUl9LVV9FSVV1ekVmZzBmNWV3OUdzVGVERl9nTThVQmhvaFNLODg?oc=5",
+      "headline": "Oil heads for first monthly loss in five on Middle East exports - Reuters",
+      "detected_at": "2026-11-30T08:27:21Z"
     }
   ],
   "scheduled_events": [
@@ -1921,7 +1951,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 2,
+    "discovered_count": 3,
     "scheduled_count": 9,
     "failures": []
   }

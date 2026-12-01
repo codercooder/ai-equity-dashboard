@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-30T08:27:22Z",
+  "updated_at": "2026-12-01T02:10:08Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1719,12 +1719,42 @@
       "category": "地缘政治",
       "importance": "High",
       "status": "auto_high",
-      "confidence": 0.7,
+      "confidence": 0.75,
       "auto_generated": true,
-      "source": "Reuters",
-      "source_url": "https://news.google.com/rss/articles/CBMiqAFBVV95cUxOaDBBUkQwaXVlNW5GMmZqOVZBWWZDX1pKNnBTdWRDSVA4RWtWUkQ5ZEZyU3ZsOWVSdlVIZkVnb2pFQ2Y0U3NVLU1SNzBPdWxFd1d2aXg4M1BZTUREYlBHTUhQVzg0U0hoRUtlcmd1OGtWeVBjRGJBMXNsTG1oM1N4Y1gwUl9LVV9FSVV1ekVmZzBmNWV3OUdzVGVERl9nTThVQmhvaFNLODg?oc=5",
-      "headline": "Oil heads for first monthly loss in five on Middle East exports - Reuters",
-      "detected_at": "2026-11-30T08:27:21Z"
+      "source": "TradingNEWS",
+      "source_url": "https://news.google.com/rss/articles/CBMizwFBVV95cUxPdmxjOHpMUWdQMmVrbUVwS1FxNmlhRjJndTdyb1lNcHVycGs5aUUtcGRueVViQUJTeGFLVHZPelFYcFpfTzBqVGdPSm5pVDRXSVBRd01ZUVdjdFlMX2doM0tEc09JQzVZR0N2dGItdDVic0Q1T3pwcXBEcDRNcWVOWkhIQUZ3djF5VExpNUwxMTVPVURlVEV2WC1LdG11Ti1ESEp2R195Xzhtakg2dHo2WWlTVjZ4eF9qaXdDdWwtWHpMZGlBS3VpUDBwWE1BVUE?oc=5",
+      "headline": "Oil Price Forecast: WTI Holds $84.04, Brent $95.07 as Hormuz Strikes Revive Targets of $88.70 and $100 - TradingNEWS",
+      "detected_at": "2026-12-01T02:10:07Z"
+    },
+    {
+      "event_id": "db95283db724d4b7",
+      "kind": "point",
+      "date": "2026-11-30",
+      "label": "NVIDIA 重要新品 / 架构发布",
+      "category": "AI",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "AP News",
+      "source_url": "https://news.google.com/rss/articles/CBMijwFBVV95cUxNa29kVHhWRVA2b2M5VFRhLUpSMUVMR1dtTTFaMGJXM2doeHlYRFZ6d1VEXzJqWG9ESDFJbVVSeDJMLTVCOWQzbzVFZ25kU3VnUlB0N0phZUFVLVpib1UyeVU3c0VlTkpkbzNDZFdvX1hkaEM1NWdTbG54OERjaDQ1Tm84MTRRNTgxdUxLYURlbw?oc=5",
+      "headline": "Nvidia and others unveil plans for AI factory build-out in Israel - AP News",
+      "detected_at": "2026-12-01T02:10:06Z"
+    },
+    {
+      "event_id": "305c710badf1a73b",
+      "kind": "point",
+      "date": "2026-11-30",
+      "label": "贸易 / 关税 / 出口管制冲击",
+      "category": "贸易",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "Bloomberg.com",
+      "source_url": "https://news.google.com/rss/articles/CBMifkFVX3lxTE8xSEsycmdtNHdMakljUmFuSVU4dHE1bW5RVEhDWTJZcGZsdGxvd0pNUk1LSUU0eUhPYVVhajEzYkZUTXZrbUJTdGNXdzVWZDFKc0UwUnVLcC1Ib2poMVdwbU53OXZWODNsdmNjRFd1WnE2Q0pSX3l3ZWZycXpUUQ?oc=5",
+      "headline": "Timing of Trump’s Tariffs Tests Fed, Congress on Inflation Tolerance - Bloomberg.com",
+      "detected_at": "2026-12-01T02:10:08Z"
     }
   ],
   "scheduled_events": [

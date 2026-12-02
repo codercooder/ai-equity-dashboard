@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-01T02:10:08Z",
+  "updated_at": "2026-12-02T02:37:14Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1739,7 +1739,7 @@
       "source": "AP News",
       "source_url": "https://news.google.com/rss/articles/CBMijwFBVV95cUxNa29kVHhWRVA2b2M5VFRhLUpSMUVMR1dtTTFaMGJXM2doeHlYRFZ6d1VEXzJqWG9ESDFJbVVSeDJMLTVCOWQzbzVFZ25kU3VnUlB0N0phZUFVLVpib1UyeVU3c0VlTkpkbzNDZFdvX1hkaEM1NWdTbG54OERjaDQ1Tm84MTRRNTgxdUxLYURlbw?oc=5",
       "headline": "Nvidia and others unveil plans for AI factory build-out in Israel - AP News",
-      "detected_at": "2026-12-01T02:10:06Z"
+      "detected_at": "2026-12-02T02:37:11Z"
     },
     {
       "event_id": "305c710badf1a73b",
@@ -1755,6 +1755,66 @@
       "source_url": "https://news.google.com/rss/articles/CBMifkFVX3lxTE8xSEsycmdtNHdMakljUmFuSVU4dHE1bW5RVEhDWTJZcGZsdGxvd0pNUk1LSUU0eUhPYVVhajEzYkZUTXZrbUJTdGNXdzVWZDFKc0UwUnVLcC1Ib2poMVdwbU53OXZWODNsdmNjRFd1WnE2Q0pSX3l3ZWZycXpUUQ?oc=5",
       "headline": "Timing of Trump’s Tariffs Tests Fed, Congress on Inflation Tolerance - Bloomberg.com",
       "detected_at": "2026-12-01T02:10:08Z"
+    },
+    {
+      "event_id": "2bc52524bcd990d1",
+      "kind": "point",
+      "date": "2026-12-01",
+      "label": "NVIDIA 重要新品 / 架构发布",
+      "category": "AI",
+      "importance": "High",
+      "status": "confirmed",
+      "confidence": 0.98,
+      "auto_generated": true,
+      "source": "NVIDIA Newsroom",
+      "source_url": "https://nvidianews.nvidia.com/news/nvidia-launches-vera-rubin-nvl72-space-computing-platform-in-partnership-with-spacex",
+      "headline": "NVIDIA Launches Vera Rubin NVL72 Space Computing Platform in Partnership With SpaceX",
+      "detected_at": "2026-12-02T02:37:10Z"
+    },
+    {
+      "event_id": "ce759d6e6877320c",
+      "kind": "point",
+      "date": "2026-12-01",
+      "label": "FOMC 利率政策重大变化",
+      "category": "利率",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "Foreign Policy Journal",
+      "source_url": "https://news.google.com/rss/articles/CBMi1gFBVV95cUxOMXFlai1rWDV4VHNIWHlhMUxINURPNmFRMi1xdW9pakhoaC1WdkRpbThRc3FXNFNaT0NQakJodDRFZ21QdC0weVlYc1lBbDUxdnVrM1VVNHB2RnBObVp5Q0U4V1VSWHRFbmVlQl9KQzVyQ2xydDNDdW1CWnR0VG9zbF9MZ0NuYWtpNV9kQmM0NmtpNENUdTV2SmZ0bnlxTjJHTGxXQld5R2hEYUNuaEZ0ZlFUbjNNbFJkWGM0cnN6UDhZSEdHcEY2RWVWU1MzZ1p5U3pSX1FB?oc=5",
+      "headline": "Federal Reserve's Return To Rate Hikes Pushes High-Yield Savings Yields Back Toward 4.4% APY - Foreign Policy Journal",
+      "detected_at": "2026-12-02T02:37:12Z"
+    },
+    {
+      "event_id": "573650f89888fa9e",
+      "kind": "point",
+      "date": "2026-12-01",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.85,
+      "auto_generated": true,
+      "source": "The Sunday Guardian",
+      "source_url": "https://news.google.com/rss/articles/CBMihAJBVV95cUxQZ1ZBcE9YbkxLOWdna05ua2tUdXN1VGN3UXo1YXRGR2lZTlFhS2hjWFlMN2xtbllaWnNDX2J6SUxlRVdRRzhYMGUtSktqV0tsa3F3UHpwRzlidzhTMlpncUxkSllYMGgtSGdUbmFxejUtdzBhU1VnQkFlR2NRX2FKZmU5QmR2SmZhbW5XRC1jS0NSU2hsRF9LdHJVS3lJSThFTGZ2LWtBYWtCcHVTRE11U01uTWlrVjVpZ0d3UFZiT2JGMExUVzUwRmhNTHVRbXpaSFh2NDdIX0hkZnhLa0llREJ3QkY3X2dyT1pHdjdRV0lJYWJzYmdzdUpkcG54Y3AxZDREdNIBigJBVV95cUxPcDNNTC1fdW9FUDZTem5wZ0xORmZUUS1fOVVFXzBfUFpyTlpkNHh5cHByT2JfUG1OOGJyVm5jaHJkS3hMdEk1dGJQRlpaRzg5NXgwaER0ZlQ4cE9zZFhsa1NfVnhaUWdFd1NPZUJWVzhrNTZwcWhVWTBTQll3VXF5OGI1TzhjRTZQSnluVnQ0T1J6cGNwMGE4d19TSTFzQVFUR3BaTmFvY2tvWVhRMU5TT3FEZ1Jwd3ZyYko3bWNORW0tNV9ON3U0MHBrMldZY3A4Rm54UmU1eWU1VTl6R2ttQWN1VG5zaGlTbUpBVHJUMUxZaE9UNUtDVVBwNzFabms2WXZ5amZqSzgyUQ?oc=5",
+      "headline": "US-Israel-Iran War Latest Live News: Trump Seeks to Stop Netanyahu From Launching Major Attacks as Oil Prices Surge to $92 a Barrel - The Sunday Guardian",
+      "detected_at": "2026-12-02T02:37:13Z"
+    },
+    {
+      "event_id": "517b80e93f64becb",
+      "kind": "point",
+      "date": "2026-12-01",
+      "label": "贸易 / 关税 / 出口管制冲击",
+      "category": "贸易",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "Bloomberg.com",
+      "source_url": "https://news.google.com/rss/articles/CBMitgFBVV95cUxPb1RWX1VFX2t2UXZKNWVWZWpOeTNCR1BmdEJpRldxVW1NSkpoWGo4ZHlDZ1dlc0VRZGZRV1p5a29KTHpHbmRreVpMVUlRVHJGaml3Qm1tb0RTU0RiNkRyc3djLWROSFZSeFpxMzlDbVlUWElCTkFTb0tYZmRpekluNVBIbUVhSHRhNUU4TnVoQkR5NHpUQVR2Y2RPcWxJR3JSZnJIMkNiZ1kza3hLWnVZOTBybVkxdw?oc=5",
+      "headline": "US Warns of Growing Risks for American Firms in China - Bloomberg.com",
+      "detected_at": "2026-12-02T02:37:13Z"
     }
   ],
   "scheduled_events": [
@@ -1981,7 +2041,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 3,
+    "discovered_count": 5,
     "scheduled_count": 9,
     "failures": []
   }

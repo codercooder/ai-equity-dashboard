@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-02T02:37:14Z",
+  "updated_at": "2026-12-03T07:26:55Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1769,7 +1769,7 @@
       "source": "NVIDIA Newsroom",
       "source_url": "https://nvidianews.nvidia.com/news/nvidia-launches-vera-rubin-nvl72-space-computing-platform-in-partnership-with-spacex",
       "headline": "NVIDIA Launches Vera Rubin NVL72 Space Computing Platform in Partnership With SpaceX",
-      "detected_at": "2026-12-02T02:37:10Z"
+      "detected_at": "2026-12-03T07:26:53Z"
     },
     {
       "event_id": "ce759d6e6877320c",
@@ -1784,7 +1784,7 @@
       "source": "Foreign Policy Journal",
       "source_url": "https://news.google.com/rss/articles/CBMi1gFBVV95cUxOMXFlai1rWDV4VHNIWHlhMUxINURPNmFRMi1xdW9pakhoaC1WdkRpbThRc3FXNFNaT0NQakJodDRFZ21QdC0weVlYc1lBbDUxdnVrM1VVNHB2RnBObVp5Q0U4V1VSWHRFbmVlQl9KQzVyQ2xydDNDdW1CWnR0VG9zbF9MZ0NuYWtpNV9kQmM0NmtpNENUdTV2SmZ0bnlxTjJHTGxXQld5R2hEYUNuaEZ0ZlFUbjNNbFJkWGM0cnN6UDhZSEdHcEY2RWVWU1MzZ1p5U3pSX1FB?oc=5",
       "headline": "Federal Reserve's Return To Rate Hikes Pushes High-Yield Savings Yields Back Toward 4.4% APY - Foreign Policy Journal",
-      "detected_at": "2026-12-02T02:37:12Z"
+      "detected_at": "2026-12-03T07:26:54Z"
     },
     {
       "event_id": "573650f89888fa9e",
@@ -1809,12 +1809,57 @@
       "category": "贸易",
       "importance": "High",
       "status": "auto_high",
-      "confidence": 0.8,
+      "confidence": 0.9,
       "auto_generated": true,
-      "source": "Bloomberg.com",
-      "source_url": "https://news.google.com/rss/articles/CBMitgFBVV95cUxPb1RWX1VFX2t2UXZKNWVWZWpOeTNCR1BmdEJpRldxVW1NSkpoWGo4ZHlDZ1dlc0VRZGZRV1p5a29KTHpHbmRreVpMVUlRVHJGaml3Qm1tb0RTU0RiNkRyc3djLWROSFZSeFpxMzlDbVlUWElCTkFTb0tYZmRpekluNVBIbUVhSHRhNUU4TnVoQkR5NHpUQVR2Y2RPcWxJR3JSZnJIMkNiZ1kza3hLWnVZOTBybVkxdw?oc=5",
-      "headline": "US Warns of Growing Risks for American Firms in China - Bloomberg.com",
-      "detected_at": "2026-12-02T02:37:13Z"
+      "source": "BNN Bloomberg",
+      "source_url": "https://news.google.com/rss/articles/CBMi5AFBVV95cUxNYkFOYzNyRm5JQ0d3N200TktYb3RTMWlWX3RqdEV5eFhnRkpsLUtoODMydmZBbU1uTHR3QkNEREVFNjBPR2EtSXpTZDRWbzc5bmZDZlhPNDdOVUN2bjd4Z1NSM2JNMXJXdlZPenlmWlFxNW1rZXhQSHhHZkxEWDlVTFFxc0ZwXzh2TW5YYm1zbkV2WktjNGpIWEhZR3p5UksySmV2cUtNZUl3MFlTT1gwTW16YW5kbS12QzctQVE2MWpneTdpb1NzaVg2S0VPYVdfMl83OXp4YnN3UW9wd29MMTBNM20?oc=5",
+      "headline": "What to know as China tightens export controls on advanced robots, citing national security - BNN Bloomberg",
+      "detected_at": "2026-12-03T07:26:55Z"
+    },
+    {
+      "event_id": "af10b9a120cead17",
+      "kind": "point",
+      "date": "2026-12-02",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.9,
+      "auto_generated": true,
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMiqgFBVV95cUxOcEVoM21IS29VaHgzLVJ1Z1VtWUdrOE5RcnVCN21JMkw3bUxESmwtdVZzYzNuYnladW1icDZjQlhCVWVSQjdSYndoNkQ3RUxYX0tCOGZnZnAwSWRHN1NabF9tQXNfTnluNWFPXzVfdnk5STlKcW5VcEQzRHE1WmNHT1F5NUVMZ2pPa3djcEhtcEZ1Z0k3QV9CaGZCeDg2NHd4dURQRlpHQXBsZw?oc=5",
+      "headline": "Oil extends rally as mounting attacks on Gulf shipping raise supply concerns - Reuters",
+      "detected_at": "2026-12-03T07:26:54Z"
+    },
+    {
+      "event_id": "ad4743d725ffd5e2",
+      "kind": "point",
+      "date": "2026-12-02",
+      "label": "俄乌战争重大升级 / 缓和",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "DD News",
+      "source_url": "https://news.google.com/rss/articles/CBMirAFBVV95cUxOVklnR2Zvajg1eU0wbklTTnpUa3FGWWM2VGt4b3lHZEJSMDNsbHBPSGw2RmQtM0RMamxXMjVHM1EyLXNITl92UE1CajlITlNtSFltaDFLUzlReWdwV2VVaFlRMk54TXo1WGhESzdabTVkM0JwWWxTMmZGTnpDR1FuUDZaMXBkanc2WFliSjRuWHdfZXljU2ZYMTJ3YjUxSUYzeTEtd1Jib3ZoamVk?oc=5",
+      "headline": "Trump says US still sharing intel, even as Ukraine reports attacks with no warnings - DD News",
+      "detected_at": "2026-12-03T07:26:55Z"
+    },
+    {
+      "event_id": "c791b9c5398bba11",
+      "kind": "point",
+      "date": "2026-12-03",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "FXEmpire",
+      "source_url": "https://news.google.com/rss/articles/CBMisAFBVV95cUxQSjhUWHJNVEM5bm92UmNRclgyU0tmOFg3NmdYd3MzeW1la2RaaUpIZFVMM0VnbUhjZTJXcVlhQzcwSlF4R0NmRGJ6SThfcHlSMmg1RnZSNHFidVN5WjhvVEV3MDVYZ1JwSjdSdnJheTc3S3BiYjNIakczRW4tZnlobWdEZVN6UURxYUtweGZCNDZVeGx3ajlrczFnb0VnU2tLNWt0a0dZSnViOEpYWXZHZg?oc=5",
+      "headline": "Oil Price Forecast: Hormuz Attacks Fuel WTI and Brent Rebound - FXEmpire",
+      "detected_at": "2026-12-03T07:26:54Z"
     }
   ],
   "scheduled_events": [
@@ -2041,7 +2086,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 5,
+    "discovered_count": 8,
     "scheduled_count": 9,
     "failures": []
   }

@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-03T07:26:55Z",
+  "updated_at": "2026-12-04T07:57:17Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1829,7 +1829,7 @@
       "source": "Reuters",
       "source_url": "https://news.google.com/rss/articles/CBMiqgFBVV95cUxOcEVoM21IS29VaHgzLVJ1Z1VtWUdrOE5RcnVCN21JMkw3bUxESmwtdVZzYzNuYnladW1icDZjQlhCVWVSQjdSYndoNkQ3RUxYX0tCOGZnZnAwSWRHN1NabF9tQXNfTnluNWFPXzVfdnk5STlKcW5VcEQzRHE1WmNHT1F5NUVMZ2pPa3djcEhtcEZ1Z0k3QV9CaGZCeDg2NHd4dURQRlpHQXBsZw?oc=5",
       "headline": "Oil extends rally as mounting attacks on Gulf shipping raise supply concerns - Reuters",
-      "detected_at": "2026-12-03T07:26:54Z"
+      "detected_at": "2026-12-04T07:57:16Z"
     },
     {
       "event_id": "ad4743d725ffd5e2",
@@ -1859,7 +1859,22 @@
       "source": "FXEmpire",
       "source_url": "https://news.google.com/rss/articles/CBMisAFBVV95cUxQSjhUWHJNVEM5bm92UmNRclgyU0tmOFg3NmdYd3MzeW1la2RaaUpIZFVMM0VnbUhjZTJXcVlhQzcwSlF4R0NmRGJ6SThfcHlSMmg1RnZSNHFidVN5WjhvVEV3MDVYZ1JwSjdSdnJheTc3S3BiYjNIakczRW4tZnlobWdEZVN6UURxYUtweGZCNDZVeGx3ajlrczFnb0VnU2tLNWt0a0dZSnViOEpYWXZHZg?oc=5",
       "headline": "Oil Price Forecast: Hormuz Attacks Fuel WTI and Brent Rebound - FXEmpire",
-      "detected_at": "2026-12-03T07:26:54Z"
+      "detected_at": "2026-12-04T07:57:16Z"
+    },
+    {
+      "event_id": "41a621e64d3fdc9d",
+      "kind": "point",
+      "date": "2026-12-04",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.85,
+      "auto_generated": true,
+      "source": "Businessamlive",
+      "source_url": "https://news.google.com/rss/articles/CBMiqgFBVV95cUxQd1NodC1rMUU0LVRoZl9iMWdaTk9oZ3B2SlBJZ3JLdUxRZndLaTBZSDctV1BNNXdJNUZGVmxmSVN6MEVTeFlyakxfdGFLRTU5NnRxMHBkZnQwQV9MU2lpZ0NDdFpKM3puSGpmZjVxTVcwNGwxSEkxVDA4Wl83clFEZUpBc25CeVBENk5FZGdKeG9UbUVvb2xwNk5NeFVoelJHak1zcWJEQllVUQ?oc=5",
+      "headline": "Hormuz shipping attacks drive oil towards strongest weekly rally since October - Businessamlive",
+      "detected_at": "2026-12-04T07:57:16Z"
     }
   ],
   "scheduled_events": [
@@ -2086,7 +2101,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 8,
+    "discovered_count": 3,
     "scheduled_count": 9,
     "failures": []
   }

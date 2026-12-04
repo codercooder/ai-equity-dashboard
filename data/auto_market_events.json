@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-04T07:57:17Z",
+  "updated_at": "2026-12-04T20:53:16Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1854,12 +1854,12 @@
       "category": "地缘政治",
       "importance": "High",
       "status": "auto_high",
-      "confidence": 0.75,
+      "confidence": 0.9,
       "auto_generated": true,
-      "source": "FXEmpire",
-      "source_url": "https://news.google.com/rss/articles/CBMisAFBVV95cUxQSjhUWHJNVEM5bm92UmNRclgyU0tmOFg3NmdYd3MzeW1la2RaaUpIZFVMM0VnbUhjZTJXcVlhQzcwSlF4R0NmRGJ6SThfcHlSMmg1RnZSNHFidVN5WjhvVEV3MDVYZ1JwSjdSdnJheTc3S3BiYjNIakczRW4tZnlobWdEZVN6UURxYUtweGZCNDZVeGx3ajlrczFnb0VnU2tLNWt0a0dZSnViOEpYWXZHZg?oc=5",
-      "headline": "Oil Price Forecast: Hormuz Attacks Fuel WTI and Brent Rebound - FXEmpire",
-      "detected_at": "2026-12-04T07:57:16Z"
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMiuAFBVV95cUxNUTNfYW40dGhPUWJtbjlEck5kUWRoQUFZMDFpVEFKM0oyYV9fS25DczdwUnNiNGFWeXNYX1NKelMxUWxLOVVLQ2RueHZyYWtIWVcybjNxeVA1amJxUjFudk1iQ1dlTEtUaEl0Q1VEOEYxVUtSaFgxcUc2NEpyS0F3eTMxR3gxYnRRanVYVER1VHpyeWxENHF1ZTF1UlhkckRFdkp1UXlOQnVVVHFYTGRoVmM3bFFvSzQx?oc=5",
+      "headline": "Oil settles $2 per barrel lower as market weighs mounting supply and Gulf tanker attacks - Reuters",
+      "detected_at": "2026-12-04T20:53:15Z"
     },
     {
       "event_id": "41a621e64d3fdc9d",
@@ -1874,7 +1874,22 @@
       "source": "Businessamlive",
       "source_url": "https://news.google.com/rss/articles/CBMiqgFBVV95cUxQd1NodC1rMUU0LVRoZl9iMWdaTk9oZ3B2SlBJZ3JLdUxRZndLaTBZSDctV1BNNXdJNUZGVmxmSVN6MEVTeFlyakxfdGFLRTU5NnRxMHBkZnQwQV9MU2lpZ0NDdFpKM3puSGpmZjVxTVcwNGwxSEkxVDA4Wl83clFEZUpBc25CeVBENk5FZGdKeG9UbUVvb2xwNk5NeFVoelJHak1zcWJEQllVUQ?oc=5",
       "headline": "Hormuz shipping attacks drive oil towards strongest weekly rally since October - Businessamlive",
-      "detected_at": "2026-12-04T07:57:16Z"
+      "detected_at": "2026-12-04T20:53:15Z"
+    },
+    {
+      "event_id": "f69259fa95142004",
+      "kind": "point",
+      "date": "2026-12-04",
+      "label": "贸易 / 关税 / 出口管制冲击",
+      "category": "贸易",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "Legal 500",
+      "source_url": "https://news.google.com/rss/articles/CBMihAJBVV95cUxPRnZWaHBQNURGQWozdndlODhwZGtWZkNLUXZaQm9vRUxKcHF0ZWdDMTR0ajhfM09kMExSYUNHblVhb0pxYkZVbTBqSk1iS2g3TXpKUzNIcndpcFp5aG9KOW8ydDZ6ZTNBWTNDNi00aUJmV2pFVkJHV2ZnUUc3QjRHdGVmc0UteEtmWmZsX2M0MFFOZC1wUEh6SWh1bFVyZ041VHBYNWVqdEZlSEVCODdxdUZ0RVluNmVlbHMzbERrR1hmcHdHMnNEam9qVGo1SjVsM28yOGkzTTNxeUoyTnlQSmdtMm9yVUZ0U2w0MERTcURCMW1ULUlDVkN0MHVFZ1R2Mm1jdQ?oc=5",
+      "headline": "Semiconductor Export Controls In 2026: Dual-Use Risk, Re-export, Sanctions Exposure, And Compliance Strategy - Legal 500",
+      "detected_at": "2026-12-04T20:53:16Z"
     }
   ],
   "scheduled_events": [

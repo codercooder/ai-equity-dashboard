@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-04T20:53:16Z",
+  "updated_at": "2026-12-05T07:50:10Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1859,7 +1859,7 @@
       "source": "Reuters",
       "source_url": "https://news.google.com/rss/articles/CBMiuAFBVV95cUxNUTNfYW40dGhPUWJtbjlEck5kUWRoQUFZMDFpVEFKM0oyYV9fS25DczdwUnNiNGFWeXNYX1NKelMxUWxLOVVLQ2RueHZyYWtIWVcybjNxeVA1amJxUjFudk1iQ1dlTEtUaEl0Q1VEOEYxVUtSaFgxcUc2NEpyS0F3eTMxR3gxYnRRanVYVER1VHpyeWxENHF1ZTF1UlhkckRFdkp1UXlOQnVVVHFYTGRoVmM3bFFvSzQx?oc=5",
       "headline": "Oil settles $2 per barrel lower as market weighs mounting supply and Gulf tanker attacks - Reuters",
-      "detected_at": "2026-12-04T20:53:15Z"
+      "detected_at": "2026-12-05T07:50:08Z"
     },
     {
       "event_id": "41a621e64d3fdc9d",
@@ -1874,7 +1874,7 @@
       "source": "Businessamlive",
       "source_url": "https://news.google.com/rss/articles/CBMiqgFBVV95cUxQd1NodC1rMUU0LVRoZl9iMWdaTk9oZ3B2SlBJZ3JLdUxRZndLaTBZSDctV1BNNXdJNUZGVmxmSVN6MEVTeFlyakxfdGFLRTU5NnRxMHBkZnQwQV9MU2lpZ0NDdFpKM3puSGpmZjVxTVcwNGwxSEkxVDA4Wl83clFEZUpBc25CeVBENk5FZGdKeG9UbUVvb2xwNk5NeFVoelJHak1zcWJEQllVUQ?oc=5",
       "headline": "Hormuz shipping attacks drive oil towards strongest weekly rally since October - Businessamlive",
-      "detected_at": "2026-12-04T20:53:15Z"
+      "detected_at": "2026-12-05T07:50:08Z"
     },
     {
       "event_id": "f69259fa95142004",
@@ -1889,7 +1889,22 @@
       "source": "Legal 500",
       "source_url": "https://news.google.com/rss/articles/CBMihAJBVV95cUxPRnZWaHBQNURGQWozdndlODhwZGtWZkNLUXZaQm9vRUxKcHF0ZWdDMTR0ajhfM09kMExSYUNHblVhb0pxYkZVbTBqSk1iS2g3TXpKUzNIcndpcFp5aG9KOW8ydDZ6ZTNBWTNDNi00aUJmV2pFVkJHV2ZnUUc3QjRHdGVmc0UteEtmWmZsX2M0MFFOZC1wUEh6SWh1bFVyZ041VHBYNWVqdEZlSEVCODdxdUZ0RVluNmVlbHMzbERrR1hmcHdHMnNEam9qVGo1SjVsM28yOGkzTTNxeUoyTnlQSmdtMm9yVUZ0U2w0MERTcURCMW1ULUlDVkN0MHVFZ1R2Mm1jdQ?oc=5",
       "headline": "Semiconductor Export Controls In 2026: Dual-Use Risk, Re-export, Sanctions Exposure, And Compliance Strategy - Legal 500",
-      "detected_at": "2026-12-04T20:53:16Z"
+      "detected_at": "2026-12-05T07:50:09Z"
+    },
+    {
+      "event_id": "c08525495df41187",
+      "kind": "point",
+      "date": "2026-12-04",
+      "label": "FOMC 利率政策重大变化",
+      "category": "利率",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMiigFBVV95cUxQbmR0bU1XcFhZTEdVbG1mMU9JSlJieDRSR3VHVUs5X2tQYXNBM2JXS0FLdk5mVDBpRklrRnFpcVFUcDdQY1lwMEo0WGpyeGZiSmFpZWkxd2JKM084QUdnd3gzUnVoNWFoVE1Xdjd1MTJIR2tHcUUtNlFsQlUyYlVUWktOY25BRTNDNHc?oc=5",
+      "headline": "Fed rate hike seen next week, with two on tap in 2027 - Reuters",
+      "detected_at": "2026-12-05T07:50:08Z"
     }
   ],
   "scheduled_events": [
@@ -2116,7 +2131,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 3,
+    "discovered_count": 4,
     "scheduled_count": 9,
     "failures": []
   }

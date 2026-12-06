@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-06T07:37:50Z",
+  "updated_at": "2026-12-06T20:33:58Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1919,7 +1919,7 @@
       "source": "Reuters",
       "source_url": "https://news.google.com/rss/articles/CBMiigFBVV95cUxQbmR0bU1XcFhZTEdVbG1mMU9JSlJieDRSR3VHVUs5X2tQYXNBM2JXS0FLdk5mVDBpRklrRnFpcVFUcDdQY1lwMEo0WGpyeGZiSmFpZWkxd2JKM084QUdnd3gzUnVoNWFoVE1Xdjd1MTJIR2tHcUUtNlFsQlUyYlVUWktOY25BRTNDNHc?oc=5",
       "headline": "Fed rate hike seen next week, with two on tap in 2027 - Reuters",
-      "detected_at": "2026-12-06T07:37:48Z"
+      "detected_at": "2026-12-06T20:33:57Z"
     },
     {
       "event_id": "b080024199655ca1",
@@ -1931,10 +1931,40 @@
       "status": "auto_high",
       "confidence": 0.9,
       "auto_generated": true,
-      "source": "Bloomberg.com",
+      "source": "Bloomberg",
       "source_url": "https://news.google.com/rss/articles/CBMirwFBVV95cUxOa3VGWUJKYllqaDFkXzBuZFlYa2V3WXF2dzVhbUdnYzFNODluRlRJeG5McEhwaXFBajZkUWRhQWdVVWFZY1J3bnlZb2FKQmpfemFOczM4cU5LejdleWlvZFZ5bi1MTTgwY2lKQWZpblo2QWg5LTZ3WlNESnMyWUlEa0lncE5GVTZXRUZOaFYzOXBDVmYtX2d6eEFQcDY5MkcyM1VrMlBZRUJLUUxnRGlF?oc=5",
-      "headline": "Fed, Bank of Canada to Kick Off Year-End Round of Rate Hikes - Bloomberg.com",
-      "detected_at": "2026-12-06T07:37:48Z"
+      "headline": "Fed, Bank of Canada to Kick Off Year-End Round of Rate Hikes - Bloomberg",
+      "detected_at": "2026-12-06T20:33:57Z"
+    },
+    {
+      "event_id": "4c7ffa42ac7a49db",
+      "kind": "point",
+      "date": "2026-12-05",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "kalkine.com",
+      "source_url": "https://news.google.com/rss/articles/CBMiowFBVV95cUxQRTNqakw1a0FxVl92c2FSLWxiRS1lQ0todWtlZmVsaEFGMjVkcUVEUDZGMEJIQkloWFhsYXBhbXR5UUhzMmFGbTdvV2JIeU1TNEJuTjhhVWdOdG9KdE41N0N1M0JpMjh5UjZPZ3hyd1plYmpMbk1wdVJHMk4xalYwTkZtamVLTWpjTk1OUGFTZU1qN2VzUllRSy1UZmNDWVB0M1Bv?oc=5",
+      "headline": "Oil Prices Swing as Hormuz Tanker Attacks Meet Record US Output - kalkine.com",
+      "detected_at": "2026-12-06T20:33:57Z"
+    },
+    {
+      "event_id": "96747ee0fcd7aa89",
+      "kind": "point",
+      "date": "2026-12-05",
+      "label": "俄乌战争重大升级 / 缓和",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "Facebook",
+      "source_url": "https://news.google.com/rss/articles/CBMi5wFBVV95cUxNVzRQb25vRlJhYzM1ejFGN1U5eWJhN0FrU0Y1bFJwRDdMeEpzT0Q1RjRLUjVwTVZIX3F6Nmk4TEFaaUhMLXg2aEFsVmY5SkNFMUoyS1ByRnpDNkhqZTBLeEpxWG5ybFQ2d2M4TTBWX2kzUUJHWVRGdFNvYmk4RTdvRHdYZ0xLVUdGa3dEZXE0NUQ0X1gtb1VuelV3X3VEWS16MGVRRjZNQjJzRHJJLVFqRlczeW5FajRDMGs0cC1LcEVOYTNXbmprRkRMWF9rbExmSEgtdUgxZXlUZEdBdXBUSlVIbWtJYkE?oc=5",
+      "headline": "🔴 Tensions have ratcheted up between the UK and Russia this week after the Kremlin amplified a fake phone call between Prime Minister Andy Burnham and French President Emmanuel Macron in which they are said to have spoken about purposefully prolonging the Ukraine war. In a joint statement, Downing Street and the Elysee Palace said they “vehemently” denied the call had happened and criticised Russia for amplifying the false information. “The claims made by the Russian Federation, and the subsequent summoning of the British and French ambassadors in Moscow today, is a new low for the Kremlin and clearly a tactic to distract from our efforts to secure a just and lasting peace in Ukraine and Russia’s ongoing attacks on Ukrainian civilians,” they said. “We vehemently deny the existence of this call, and all the accusations relating to this crude attempt at disinformation.” They called on Russia to “stop their blatant stalling tactics and irresponsible nuclear threats”. “Our position co - Facebook",
+      "detected_at": "2026-12-06T20:33:57Z"
     },
     {
       "event_id": "f1aabf4d95438b9e",
@@ -1949,7 +1979,22 @@
       "source": "The Sunday Guardian",
       "source_url": "https://news.google.com/rss/articles/CBMivAJBVV95cUxNdWJTLVc4dlpiRFBjeERNYm1yVHRHOGppTFlqcWphVlJnYTl4SlJYM0h2bFBLcHNQV0lkMVpaQ1NUQzZacWE2VFRGQTNrM25GOFJNaEdYbnBMUnVxVzh3am0yU1BITVVvYXI1VEg1WktOVFViaG5VYmFhcGd2cDl0QVNPQ19SaUFBV2NERnNxZklhVFFWN2lKX0lLejc1YW1WZ19UUXFCY3ZDa29kRmhMRjlHc09fbnNDcEtGNkRvU2E0VG5ITTNaaGZxTEFkR2hsc0hmNXJRdVZTbVRUMmRRZjZJckxjTFdkdUpjWEFPcU5pOXZhZDVscGt3cnQ5UTZuUTBzR180MWNiTGpkTC1ySWdrOHZFT0podmxXY3FRQmE2dm1ReDJocGh5c2dIYkM0TWdJeVREa0hVVDUw0gG8AkFVX3lxTE11YlMtVzh2WmJEUGN4RE1ibXJUdEc4amlMWWpxamFWUmdhOXhKUlgzSHZsUEtwc1BXSWQxWlpDU1RDNlpxYTZUVEZBM2szbkY4Uk1oR1hucExSdXFXOHdqbTJTUEhNVW9hcjVUSDVaS05UVWJoblViYWFwZ3ZwOXRBU09DX1JpQUFXY0RGc3FmSWFUUVY3aUpfSUt6NzVhbVZnX1RRcUJjdkNrb2RGaExGOUdzT19uc0NwS0Y2RG9TYTRUbkhNM1poZnFMQWRHaGxzSGY1clF1VlNtVFQyZFFmNklyTGNMV2R1SmNYQU9xTmk5dmFkNWxwa3dydDlRNm5RMHNHXzQxY2JMamRMLXJJZ2s4dkVPSmh2bFdjcVFCYTZ2bVF4MmhwaHlzZ0hiQzRNZ0l5VERrSFVUNTA?oc=5",
       "headline": "US-Israel-Iran War Latest Live Updates: Iran Claims Five Oil Tankers Caught Fire In Strait Of Hormuz After Allegedly Violating Blockade, UKMTO Reports Three Ships Struck - The Sunday Guardian",
-      "detected_at": "2026-12-06T07:37:49Z"
+      "detected_at": "2026-12-06T20:33:57Z"
+    },
+    {
+      "event_id": "665c200350446d72",
+      "kind": "point",
+      "date": "2026-12-06",
+      "label": "FOMC 利率政策重大变化",
+      "category": "利率",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "Bloomberg",
+      "source_url": "https://news.google.com/rss/articles/CBMisAFBVV95cUxPcmxMaGNtWTMyVnNKamluNVRSd3JrSl9SOUtJSmVid2w3QXR0QmJXeDFKQVVnOWtkUnRpRktpWXdxWXBQRU1nUnBfSjMzMHJWVlZ2cDlUVElmQmVNT0gwajk4OElXeVBfd09Yb2FoMHBabHlNYm9XSXkxeU4yUzMzR1o4ZGxPSDZUcnMwdm13RWU5ZWdfajFfQV9BZWkzRlNqRWg5RnhKbjJhbFRsUlVvVQ?oc=5",
+      "headline": "Trump Demands Fed Make ‘Giant’ Rate Cut Ahead of Expected Hike - Bloomberg",
+      "detected_at": "2026-12-06T20:33:57Z"
     }
   ],
   "scheduled_events": [
@@ -2176,7 +2221,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 5,
+    "discovered_count": 6,
     "scheduled_count": 9,
     "failures": []
   }

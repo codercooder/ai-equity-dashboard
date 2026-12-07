@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-06T20:33:58Z",
+  "updated_at": "2026-12-07T08:17:47Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1949,7 +1949,7 @@
       "source": "kalkine.com",
       "source_url": "https://news.google.com/rss/articles/CBMiowFBVV95cUxQRTNqakw1a0FxVl92c2FSLWxiRS1lQ0todWtlZmVsaEFGMjVkcUVEUDZGMEJIQkloWFhsYXBhbXR5UUhzMmFGbTdvV2JIeU1TNEJuTjhhVWdOdG9KdE41N0N1M0JpMjh5UjZPZ3hyd1plYmpMbk1wdVJHMk4xalYwTkZtamVLTWpjTk1OUGFTZU1qN2VzUllRSy1UZmNDWVB0M1Bv?oc=5",
       "headline": "Oil Prices Swing as Hormuz Tanker Attacks Meet Record US Output - kalkine.com",
-      "detected_at": "2026-12-06T20:33:57Z"
+      "detected_at": "2026-12-07T08:17:46Z"
     },
     {
       "event_id": "96747ee0fcd7aa89",
@@ -1979,7 +1979,7 @@
       "source": "The Sunday Guardian",
       "source_url": "https://news.google.com/rss/articles/CBMivAJBVV95cUxNdWJTLVc4dlpiRFBjeERNYm1yVHRHOGppTFlqcWphVlJnYTl4SlJYM0h2bFBLcHNQV0lkMVpaQ1NUQzZacWE2VFRGQTNrM25GOFJNaEdYbnBMUnVxVzh3am0yU1BITVVvYXI1VEg1WktOVFViaG5VYmFhcGd2cDl0QVNPQ19SaUFBV2NERnNxZklhVFFWN2lKX0lLejc1YW1WZ19UUXFCY3ZDa29kRmhMRjlHc09fbnNDcEtGNkRvU2E0VG5ITTNaaGZxTEFkR2hsc0hmNXJRdVZTbVRUMmRRZjZJckxjTFdkdUpjWEFPcU5pOXZhZDVscGt3cnQ5UTZuUTBzR180MWNiTGpkTC1ySWdrOHZFT0podmxXY3FRQmE2dm1ReDJocGh5c2dIYkM0TWdJeVREa0hVVDUw0gG8AkFVX3lxTE11YlMtVzh2WmJEUGN4RE1ibXJUdEc4amlMWWpxamFWUmdhOXhKUlgzSHZsUEtwc1BXSWQxWlpDU1RDNlpxYTZUVEZBM2szbkY4Uk1oR1hucExSdXFXOHdqbTJTUEhNVW9hcjVUSDVaS05UVWJoblViYWFwZ3ZwOXRBU09DX1JpQUFXY0RGc3FmSWFUUVY3aUpfSUt6NzVhbVZnX1RRcUJjdkNrb2RGaExGOUdzT19uc0NwS0Y2RG9TYTRUbkhNM1poZnFMQWRHaGxzSGY1clF1VlNtVFQyZFFmNklyTGNMV2R1SmNYQU9xTmk5dmFkNWxwa3dydDlRNm5RMHNHXzQxY2JMamRMLXJJZ2s4dkVPSmh2bFdjcVFCYTZ2bVF4MmhwaHlzZ0hiQzRNZ0l5VERrSFVUNTA?oc=5",
       "headline": "US-Israel-Iran War Latest Live Updates: Iran Claims Five Oil Tankers Caught Fire In Strait Of Hormuz After Allegedly Violating Blockade, UKMTO Reports Three Ships Struck - The Sunday Guardian",
-      "detected_at": "2026-12-06T20:33:57Z"
+      "detected_at": "2026-12-07T08:17:46Z"
     },
     {
       "event_id": "665c200350446d72",
@@ -1989,12 +1989,42 @@
       "category": "利率",
       "importance": "High",
       "status": "auto_high",
+      "confidence": 0.9,
+      "auto_generated": true,
+      "source": "Bloomberg.com",
+      "source_url": "https://news.google.com/rss/articles/CBMirwFBVV95cUxOa3VGWUJKYllqaDFkXzBuZFlYa2V3WXF2dzVhbUdnYzFNODluRlRJeG5McEhwaXFBajZkUWRhQWdVVWFZY1J3bnlZb2FKQmpfemFOczM4cU5LejdleWlvZFZ5bi1MTTgwY2lKQWZpblo2QWg5LTZ3WlNESnMyWUlEa0lncE5GVTZXRUZOaFYzOXBDVmYtX2d6eEFQcDY5MkcyM1VrMlBZRUJLUUxnRGlF?oc=5",
+      "headline": "Fed, Bank of Canada to Kick Off Year-End Round of Rate Hikes - Bloomberg.com",
+      "detected_at": "2026-12-07T08:17:45Z"
+    },
+    {
+      "event_id": "179c6ed5f0846416",
+      "kind": "point",
+      "date": "2026-12-07",
+      "label": "FOMC 利率政策重大变化",
+      "category": "利率",
+      "importance": "High",
+      "status": "auto_high",
       "confidence": 0.8,
       "auto_generated": true,
-      "source": "Bloomberg",
-      "source_url": "https://news.google.com/rss/articles/CBMisAFBVV95cUxPcmxMaGNtWTMyVnNKamluNVRSd3JrSl9SOUtJSmVid2w3QXR0QmJXeDFKQVVnOWtkUnRpRktpWXdxWXBQRU1nUnBfSjMzMHJWVlZ2cDlUVElmQmVNT0gwajk4OElXeVBfd09Yb2FoMHBabHlNYm9XSXkxeU4yUzMzR1o4ZGxPSDZUcnMwdm13RWU5ZWdfajFfQV9BZWkzRlNqRWg5RnhKbjJhbFRsUlVvVQ?oc=5",
-      "headline": "Trump Demands Fed Make ‘Giant’ Rate Cut Ahead of Expected Hike - Bloomberg",
-      "detected_at": "2026-12-06T20:33:57Z"
+      "source": "Bloomberg.com",
+      "source_url": "https://news.google.com/rss/articles/CBMisgFBVV95cUxPZ0pDNmJrdVRNNlZUZTRNcGpzc2lKbHdpZmdjb3ZIWk51aEptdTZTNG5nT245UVk2a1BwOUNQMW5SUTI1WjBYelRVZ3NEYWMwYkx6WW8wZWhHNVhkR05Xd19RdXRXZmpYOHVvejhXclhoaTI5d0xhazM4Z3c3aTlOM2duQW5pMi1mbk5oNEF3UTJpWG5SbjllcmxEMHNWTnJwOUwtUGc0QnB0VTRQVTd3VzhB?oc=5",
+      "headline": "Gold Declines as Traders Assess Fed’s Appetite for Rate Hikes - Bloomberg.com",
+      "detected_at": "2026-12-07T08:17:45Z"
+    },
+    {
+      "event_id": "5a714b8dbc406702",
+      "kind": "point",
+      "date": "2026-12-07",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.9,
+      "auto_generated": true,
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMiuAFBVV95cUxPU2xEOUVaLU81akVkdzBqc0NJRVUzOElhT3RPOUE3NHhEekhwTnZVaFliT0xmQ2l6N3JOSkJ0b2ZMRnRULXNweWo2V3haQ1hLTWkzTzhoUmhxUm82UUZmRG1wS2Zja0o1OFNLSWFLeXlaemE0UDhxXzlKS1dRVEt4MGoxUFl4WHBBdDJuNjdUX3RGM1pxT2R4UHBhUWxSVDFhd1g5dUVrXzc2UGVjMm9md1AyZHZlSllk?oc=5",
+      "headline": "Oil rises over $1 a barrel on supply concerns, tanker attacks - Reuters",
+      "detected_at": "2026-12-07T08:17:46Z"
     }
   ],
   "scheduled_events": [
@@ -2221,7 +2251,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 6,
+    "discovered_count": 5,
     "scheduled_count": 9,
     "failures": []
   }

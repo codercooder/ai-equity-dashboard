@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-08T02:03:37Z",
+  "updated_at": "2026-12-08T18:31:32Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -2025,6 +2025,36 @@
       "source_url": "https://news.google.com/rss/articles/CBMiuAFBVV95cUxPU2xEOUVaLU81akVkdzBqc0NJRVUzOElhT3RPOUE3NHhEekhwTnZVaFliT0xmQ2l6N3JOSkJ0b2ZMRnRULXNweWo2V3haQ1hLTWkzTzhoUmhxUm82UUZmRG1wS2Zja0o1OFNLSWFLeXlaemE0UDhxXzlKS1dRVEt4MGoxUFl4WHBBdDJuNjdUX3RGM1pxT2R4UHBhUWxSVDFhd1g5dUVrXzc2UGVjMm9md1AyZHZlSllk?oc=5",
       "headline": "Oil rises over $1 a barrel on supply concerns, tanker attacks - Reuters",
       "detected_at": "2026-12-07T08:17:46Z"
+    },
+    {
+      "event_id": "b118809cfa7451c5",
+      "kind": "point",
+      "date": "2026-12-07",
+      "label": "俄乌战争重大升级 / 缓和",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.75,
+      "auto_generated": true,
+      "source": "IntelliNews",
+      "source_url": "https://news.google.com/rss/articles/CBMixwFBVV95cUxOejU0cE1SbnpERVNiWFVKck00d3VWS3JqLXFwdW4yNmdOVmJZNWx0R1VYYjZoMGtqN0RybUxJeEtpYU02ZklGZTg5VXppVV9sVTBGdmY3aWcySGc5TU41TFVxUG5rTHlmODlGbkh6aHhWTTFUQUhOeVdTb3RiQ1VabzBoTk5KeFNoT25FWEt3OS1hcHZlM3JUQUQ0dndoUVludG1ERV9VX3VOM21HYTBpaUN0V0tFbW8yYkdkRnpLUDg2MWl2QVln?oc=5",
+      "headline": "Missile War Monitor: Russia hits Kharkiv power plant hours after Trump's energy ceasefire call - IntelliNews",
+      "detected_at": "2026-12-08T18:31:31Z"
+    },
+    {
+      "event_id": "8e2dc994cbb372d1",
+      "kind": "point",
+      "date": "2026-12-08",
+      "label": "贸易 / 关税 / 出口管制冲击",
+      "category": "贸易",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.8,
+      "auto_generated": true,
+      "source": "Reuters",
+      "source_url": "https://news.google.com/rss/articles/CBMirgFBVV95cUxPcjNFU0hLaVd4VWFkRjhKMWlkUExQRlQ4XzFMV0ViZVdvMEhZRFJkejRheFp4N3JBbW9NSUJyNzZtQlVCdld0clFnVXdKWm5MeE9vN1N5c0ZvWUxyRUFmaHpPS0pVSWw0eXFyY08xS2RrU3FEUlRwajduWmF0R2NuWG1IT2VqQkZ2dEtTcGI0S1U0aFBRdEhyWUdKSi1oUGhSWE1OVDNKSXBoYjZablE?oc=5",
+      "headline": "China's $1.16 trillion trade surplus raises stakes for Xi-Trump summit - Reuters",
+      "detected_at": "2026-12-08T18:31:31Z"
     }
   ],
   "scheduled_events": [
@@ -2251,7 +2281,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 3,
+    "discovered_count": 2,
     "scheduled_count": 9,
     "failures": []
   }

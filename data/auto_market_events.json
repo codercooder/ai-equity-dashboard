@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-07T08:17:47Z",
+  "updated_at": "2026-12-08T02:03:37Z",
   "events": [
     {
       "event_id": "3e40c994e6f25506",
@@ -1979,7 +1979,7 @@
       "source": "The Sunday Guardian",
       "source_url": "https://news.google.com/rss/articles/CBMivAJBVV95cUxNdWJTLVc4dlpiRFBjeERNYm1yVHRHOGppTFlqcWphVlJnYTl4SlJYM0h2bFBLcHNQV0lkMVpaQ1NUQzZacWE2VFRGQTNrM25GOFJNaEdYbnBMUnVxVzh3am0yU1BITVVvYXI1VEg1WktOVFViaG5VYmFhcGd2cDl0QVNPQ19SaUFBV2NERnNxZklhVFFWN2lKX0lLejc1YW1WZ19UUXFCY3ZDa29kRmhMRjlHc09fbnNDcEtGNkRvU2E0VG5ITTNaaGZxTEFkR2hsc0hmNXJRdVZTbVRUMmRRZjZJckxjTFdkdUpjWEFPcU5pOXZhZDVscGt3cnQ5UTZuUTBzR180MWNiTGpkTC1ySWdrOHZFT0podmxXY3FRQmE2dm1ReDJocGh5c2dIYkM0TWdJeVREa0hVVDUw0gG8AkFVX3lxTE11YlMtVzh2WmJEUGN4RE1ibXJUdEc4amlMWWpxamFWUmdhOXhKUlgzSHZsUEtwc1BXSWQxWlpDU1RDNlpxYTZUVEZBM2szbkY4Uk1oR1hucExSdXFXOHdqbTJTUEhNVW9hcjVUSDVaS05UVWJoblViYWFwZ3ZwOXRBU09DX1JpQUFXY0RGc3FmSWFUUVY3aUpfSUt6NzVhbVZnX1RRcUJjdkNrb2RGaExGOUdzT19uc0NwS0Y2RG9TYTRUbkhNM1poZnFMQWRHaGxzSGY1clF1VlNtVFQyZFFmNklyTGNMV2R1SmNYQU9xTmk5dmFkNWxwa3dydDlRNm5RMHNHXzQxY2JMamRMLXJJZ2s4dkVPSmh2bFdjcVFCYTZ2bVF4MmhwaHlzZ0hiQzRNZ0l5VERrSFVUNTA?oc=5",
       "headline": "US-Israel-Iran War Latest Live Updates: Iran Claims Five Oil Tankers Caught Fire In Strait Of Hormuz After Allegedly Violating Blockade, UKMTO Reports Three Ships Struck - The Sunday Guardian",
-      "detected_at": "2026-12-07T08:17:46Z"
+      "detected_at": "2026-12-08T02:03:36Z"
     },
     {
       "event_id": "665c200350446d72",
@@ -2251,7 +2251,7 @@
     }
   ],
   "last_run": {
-    "discovered_count": 5,
+    "discovered_count": 3,
     "scheduled_count": 9,
     "failures": []
   }

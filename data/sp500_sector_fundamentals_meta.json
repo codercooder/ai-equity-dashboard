@@ -1,16 +1,168 @@
 {
-  "as_of": "2026-12-05",
-  "generated_at_utc": "2026-12-05T15:53:16.055678+00:00",
+  "as_of": "2026-12-09",
+  "generated_at_utc": "2026-12-09T10:07:50.855179+00:00",
   "source": "S&P 500 constituents from Wikipedia; company financial statements, market cap and prices from Yahoo Finance via yfinance; bank regulatory ratios from the FDIC BankFind Suite API",
-  "universe_method": "Current S&P 500 constituents backcast to their available annual financial history",
+  "universe_method": "Current S&P 500 constituents backcast to their complete annual financial history",
   "companies_requested": 503,
   "companies_processed": 503,
-  "history_window": "latest up to 5 available fiscal years",
+  "preserved_sectors": [],
+  "snapshot_dates_count": 2,
+  "history_window": "latest up to 5 complete fiscal years (>= 70% sector market-cap weight and >= 50% constituent coverage)",
+  "excluded_incomplete_years": {
+    "Information Technology": [
+      {
+        "year": 2026,
+        "core_constituents": 36,
+        "weight_coverage": 0.7385,
+        "constituent_coverage": 0.4737
+      },
+      {
+        "year": 2022,
+        "core_constituents": 39,
+        "weight_coverage": 0.2604,
+        "constituent_coverage": 0.5132
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Communication Services": [
+      {
+        "year": 2026,
+        "core_constituents": 6,
+        "weight_coverage": 0.0357,
+        "constituent_coverage": 0.2727
+      },
+      {
+        "year": 2021,
+        "core_constituents": 1,
+        "weight_coverage": 0.0007,
+        "constituent_coverage": 0.0455
+      }
+    ],
+    "Consumer Discretionary": [
+      {
+        "year": 2026,
+        "core_constituents": 16,
+        "weight_coverage": 0.1624,
+        "constituent_coverage": 0.3333
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Consumer Staples": [
+      {
+        "year": 2026,
+        "core_constituents": 16,
+        "weight_coverage": 0.5926,
+        "constituent_coverage": 0.4848
+      },
+      {
+        "year": 2022,
+        "core_constituents": 16,
+        "weight_coverage": 0.3953,
+        "constituent_coverage": 0.4848
+      }
+    ],
+    "Health Care": [
+      {
+        "year": 2026,
+        "core_constituents": 6,
+        "weight_coverage": 0.0592,
+        "constituent_coverage": 0.1017
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Industrials": [
+      {
+        "year": 2026,
+        "core_constituents": 12,
+        "weight_coverage": 0.1471,
+        "constituent_coverage": 0.1446
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Materials": [
+      {
+        "year": 2026,
+        "core_constituents": 2,
+        "weight_coverage": 0.0793,
+        "constituent_coverage": 0.0833
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Energy": [
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Utilities": [
+      {
+        "year": 2026,
+        "core_constituents": 1,
+        "weight_coverage": 0.021,
+        "constituent_coverage": 0.0333
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Real Estate": [
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ],
+    "Financials": [
+      {
+        "year": 2026,
+        "core_constituents": 4,
+        "weight_coverage": 0.1179,
+        "constituent_coverage": 0.0519
+      },
+      {
+        "year": 2021,
+        "core_constituents": 0,
+        "weight_coverage": 0.0,
+        "constituent_coverage": 0.0
+      }
+    ]
+  },
   "financials_bank_regulatory": {
-    "source": "FDIC BankFind Suite API",
+    "source": "FDIC BankFind Suite API (explicit verified CERT mapping)",
     "report_date": "2026-09-30",
-    "matched_count": 22,
-    "candidate_count": 28,
+    "matched_count": 23,
+    "candidate_count": 31,
     "history_quarters": 20,
     "matched": [
       {
@@ -38,8 +190,8 @@
         "ticker": "BNY",
         "security": "BNY Mellon",
         "sub_industry": "Asset Management & Custody Banks",
-        "fdic_name": "BNY Mellon, National Association",
-        "cert": 7946
+        "fdic_name": "The Bank of New York Mellon",
+        "cert": 639
       },
       {
         "ticker": "COF",
@@ -47,6 +199,13 @@
         "sub_industry": "Consumer Finance",
         "fdic_name": "Capital One, National Association",
         "cert": 4297
+      },
+      {
+        "ticker": "SCHW",
+        "security": "Charles Schwab Corporation",
+        "sub_industry": "Investment Banking & Brokerage",
+        "fdic_name": "Charles Schwab Bank, SSB",
+        "cert": 57450
       },
       {
         "ticker": "C",
@@ -59,8 +218,8 @@
         "ticker": "CFG",
         "security": "Citizens Financial Group",
         "sub_industry": "Regional Banks",
-        "fdic_name": "Wells Fargo Bank, National Association",
-        "cert": 3511
+        "fdic_name": "Citizens Bank, National Association",
+        "cert": 57957
       },
       {
         "ticker": "FITB",
@@ -70,18 +229,18 @@
         "cert": 6672
       },
       {
+        "ticker": "GS",
+        "security": "Goldman Sachs",
+        "sub_industry": "Investment Banking & Brokerage",
+        "fdic_name": "Goldman Sachs Bank USA",
+        "cert": 33124
+      },
+      {
         "ticker": "HBAN",
         "security": "Huntington Bancshares",
         "sub_industry": "Regional Banks",
         "fdic_name": "The Huntington National Bank",
         "cert": 6560
-      },
-      {
-        "ticker": "IVZ",
-        "security": "Invesco",
-        "sub_industry": "Asset Management & Custody Banks",
-        "fdic_name": "CIBC National Trust Company",
-        "cert": 91325
       },
       {
         "ticker": "JPM",
@@ -103,6 +262,13 @@
         "sub_industry": "Regional Banks",
         "fdic_name": "Manufacturers and Traders Trust Company",
         "cert": 588
+      },
+      {
+        "ticker": "MS",
+        "security": "Morgan Stanley",
+        "sub_industry": "Investment Banking & Brokerage",
+        "fdic_name": "Morgan Stanley Bank, National Association",
+        "cert": 32992
       },
       {
         "ticker": "NTRS",
@@ -140,18 +306,11 @@
         "cert": 27314
       },
       {
-        "ticker": "TROW",
-        "security": "T. Rowe Price",
-        "sub_industry": "Asset Management & Custody Banks",
-        "fdic_name": "BTG Pactual Bank, National Association",
-        "cert": 35154
-      },
-      {
         "ticker": "TFC",
         "security": "Truist Financial",
         "sub_industry": "Diversified Banks",
-        "fdic_name": "JPMorgan Chase Bank, National Association",
-        "cert": 628
+        "fdic_name": "Truist Bank",
+        "cert": 9846
       },
       {
         "ticker": "USB",
@@ -171,10 +330,13 @@
   },
   "notes": [
     "Sector ratios are aggregated from numerator/denominator totals, not simple averages of company ratios.",
+    "Historical fiscal years with incomplete reporting coverage (e.g. partial non-calendar fiscal year filings) are excluded from annual history and 5Y averages so minority-sample distortions do not skew benchmarks.",
     "Historical market cap uses fiscal-date close multiplied by reported shares outstanding when available; current shares are a fallback.",
+    "Invested Capital is computed consistently as Total Debt + Stockholders' Equity - Cash whenever debt and equity are available.",
     "Financials excludes corporate-style net debt/EBITDA, FCF, ROIC and EBITDA margin as non-comparable. P/TBV and ROTCE use a tangible common equity proxy defined as book equity less goodwill and identifiable intangibles.",
     "Real Estate P/NAV requires specialized REIT NAV estimates and remains blank; no book-value proxy is substituted.",
-    "Financials NIM, NPL Ratio and CET1 Ratio use the current S&P 500 bank-like Financials subset matched to primary active FDIC-insured bank subsidiaries. NIM and CET1 are asset-weighted; NPL is weighted by gross loans. Their 5Y Avg uses the latest up to 20 quarterly aggregate observations.",
+    "Financials NIM, NPL Ratio and CET1 Ratio use S&P 500 bank constituents mapped to verified primary active FDIC-insured bank CERTs (deduplicated by CERT). NIM and CET1 are asset-weighted; NPL is weighted by gross loans. Their 5Y Avg uses the latest up to 20 quarterly aggregate observations, persisted in financials_bank_regulatory_history.csv.",
+    "Point-in-time sector snapshots are appended idempotently to sp500_sector_fundamentals_snapshots.csv for historical backtracking.",
     "Dividend Yield is a trailing cash-dividend yield based on reported cash dividends paid divided by market capitalization; it is not a forward indicated yield.",
     "Real Estate FFO is a proxy defined as net income plus depreciation and amortization; it does not adjust for property-sale gains/losses and is therefore not official NAREIT FFO/AFFO."
   ]

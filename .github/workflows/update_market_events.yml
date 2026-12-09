@@ -3,7 +3,7 @@ name: Update market events
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "15 22 * * 1-5"
 
 permissions:
   contents: write

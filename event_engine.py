@@ -99,6 +99,8 @@ def get_market_events(
     *,
     include_auto: bool = True,
     high_only: bool = True,
+    min_auto_confidence: float = 0.85,
+    max_auto_events: int = 24,
 ) -> list[dict[str, Any]]:
     """Return curated + persisted auto-discovered events for chart overlays.
 
@@ -106,26 +108,31 @@ def get_market_events(
     meant to explain realized market history rather than crowd the chart with
     future dates. They remain available in the JSON payload for future UI use.
     """
-    merged: dict[str, dict[str, Any]] = {}
+    curated: dict[str, dict[str, Any]] = {}
 
     for raw in MARKET_EVENTS:
         event = _coerce_event(raw, auto_generated=False)
         if event:
-            merged[_event_key(event)] = event
+            curated[_event_key(event)] = event
 
+    auto_events: dict[str, dict[str, Any]] = {}
     if include_auto:
         payload = load_auto_event_payload()
         for raw in payload.get("events", []):
             event = _coerce_event(raw, auto_generated=True)
             if not event:
                 continue
-            if str(event.get("status", "")).lower() not in {"auto_high", "confirmed"}:
+            status = str(event.get("status", "")).lower()
+            if status not in {"auto_high", "confirmed"}:
                 continue
             if high_only and str(event.get("importance", "High")).lower() != "high":
                 continue
-            merged.setdefault(_event_key(event), event)
-
-    events = list(merged.values())
+            conf = float(event.get("confidence") or 0.0)
+            if status != "confirmed" and conf < min_auto_confidence:
+                continue
+            key = _event_key(event)
+            if key not in curated:
+                auto_events.setdefault(key, event)
 
     def sort_key(e: dict[str, Any]):
         raw_date = e.get("date") or e.get("start") or "1900-01-01"
@@ -134,6 +141,11 @@ def get_market_events(
         except Exception:
             return pd.Timestamp("1900-01-01")
 
+    auto_list = sorted(auto_events.values(), key=sort_key)
+    if max_auto_events and len(auto_list) > max_auto_events:
+        auto_list = auto_list[-max_auto_events:]
+
+    events = list(curated.values()) + auto_list
     return sorted(events, key=sort_key)
 
 

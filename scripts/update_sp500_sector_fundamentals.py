@@ -17,7 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 SUMMARY_PATH = DATA_DIR / "sp500_sector_fundamentals.csv"
 HISTORY_PATH = DATA_DIR / "sp500_sector_fundamentals_history.csv"
+SNAPSHOTS_PATH = DATA_DIR / "sp500_sector_fundamentals_snapshots.csv"
+BANK_HISTORY_PATH = DATA_DIR / "financials_bank_regulatory_history.csv"
 META_PATH = DATA_DIR / "sp500_sector_fundamentals_meta.json"
+
+MIN_HISTORY_WEIGHT_COVERAGE = 0.70
+MIN_HISTORY_CONSTITUENT_COVERAGE = 0.50
 
 SECTOR_ORDER = [
     "Information Technology",
@@ -40,33 +45,40 @@ BANK_SUBINDUSTRIES = {
     "Consumer Finance",
     "Asset Management & Custody Banks",
 }
-# Primary FDIC-insured bank subsidiary search hints for listed Financials names.
-# Only tickers that are actually present in the current S&P 500 universe are used.
-BANK_NAME_HINTS = {
-    "JPM": "JPMorgan Chase Bank",
-    "BAC": "Bank of America",
-    "WFC": "Wells Fargo Bank",
-    "C": "Citibank",
-    "USB": "U.S. Bank",
-    "PNC": "PNC Bank",
-    "TFC": "Truist Bank",
-    "BK": "Bank of New York Mellon",
-    "STT": "State Street Bank",
-    "NTRS": "Northern Trust",
-    "COF": "Capital One",
-    "AXP": "American Express National Bank",
-    "SYF": "Synchrony Bank",
-    "FITB": "Fifth Third Bank",
-    "CFG": "Citizens Bank",
-    "RF": "Regions Bank",
-    "HBAN": "Huntington National Bank",
-    "KEY": "KeyBank",
-    "MTB": "Manufacturers and Traders Trust",
-    "CMA": "Comerica Bank",
-    "ZION": "Zions Bancorporation",
-    "EWBC": "East West Bank",
-    "WAL": "Western Alliance Bank",
-    "FHN": "First Horizon Bank",
+# Verified primary FDIC-insured bank subsidiary CERT numbers for S&P 500
+# Financials constituents. Using explicit CERTs avoids fuzzy-search false
+# matches (e.g. matching regional banks or asset managers to JPM/WFC).
+BANK_FDIC_CERTS = {
+    "JPM": 628,     # JPMorgan Chase Bank, National Association
+    "BAC": 3510,    # Bank of America, National Association
+    "WFC": 3511,    # Wells Fargo Bank, National Association
+    "C": 7213,      # Citibank, National Association
+    "USB": 6548,    # U.S. Bank National Association
+    "PNC": 6384,    # PNC Bank, National Association
+    "TFC": 9846,    # Truist Bank
+    "BNY": 639,     # The Bank of New York Mellon
+    "BK": 639,      # Legacy ticker alias for BNY
+    "STT": 14,      # State Street Bank and Trust Company
+    "NTRS": 913,    # The Northern Trust Company
+    "COF": 4297,    # Capital One, National Association
+    "AXP": 27471,   # American Express National Bank
+    "AMP": 58303,   # Ameriprise Bank, FSB
+    "SYF": 27314,   # Synchrony Bank
+    "FITB": 6672,   # Fifth Third Bank, National Association
+    "CFG": 57957,   # Citizens Bank, National Association
+    "RF": 12368,    # Regions Bank
+    "HBAN": 6560,   # The Huntington National Bank
+    "KEY": 17534,   # KeyBank National Association
+    "MTB": 588,     # Manufacturers and Traders Trust Company
+    "CMA": 983,     # Comerica Bank
+    "ZION": 2270,   # Zions Bancorporation, National Association
+    "EWBC": 31628,  # East West Bank
+    "WAL": 57512,   # Western Alliance Bank
+    "FHN": 4977,    # First Horizon Bank
+    "DFS": 5649,    # Discover Bank
+    "GS": 33124,    # Goldman Sachs Bank USA
+    "MS": 32992,    # Morgan Stanley Bank, National Association
+    "SCHW": 57450,  # Charles Schwab Bank, SSB
 }
 
 ALIASES = {
@@ -199,27 +211,48 @@ def _payload_rows(payload: dict) -> list[dict]:
     return rows
 
 
-def _bank_search_hint(ticker: str, security: str) -> str:
-    if ticker in BANK_NAME_HINTS:
-        return BANK_NAME_HINTS[ticker]
-    hint = str(security)
-    hint = re.sub(
-        r"\b(Corporation|Corp\.?|Incorporated|Inc\.?|Company|Co\.?|Bancorp|Financial|Group|Holdings?)\b",
+def _bank_search_tokens(security: str) -> list[str]:
+    cleaned = re.sub(
+        r"\b(Corporation|Corp\.?|Incorporated|Inc\.?|Company|Co\.?|Bancorp|Bancshares|Financial|Group|Holdings?|Services|The|Of|And)\b",
         " ",
-        hint,
+        str(security),
         flags=re.I,
     )
-    return re.sub(r"\s+", " ", hint).strip()
+    return [tok.lower() for tok in re.findall(r"[A-Za-z0-9]+", cleaned) if len(tok) >= 3]
 
 
-def _resolve_primary_fdic_bank(ticker: str, security: str) -> dict | None:
-    hint = _bank_search_hint(ticker, security)
-    if not hint:
+def _resolve_primary_fdic_bank(ticker: str, security: str, sub_industry: str) -> dict | None:
+    cert_override = BANK_FDIC_CERTS.get(ticker)
+    if cert_override is not None:
+        payload = _fdic_json(
+            "institutions",
+            {
+                "filters": f"CERT:{int(cert_override)}",
+                "fields": "NAME,CERT,ACTIVE,ASSET,REPDTE,FED_RSSD",
+                "limit": 5,
+                "format": "json",
+            },
+        )
+        for row in _payload_rows(payload):
+            active = str(row.get("ACTIVE", "")).strip()
+            cert = finite(row.get("CERT"))
+            if active in {"1", "1.0", "True", "true"} and np.isfinite(cert):
+                return row
         return None
+
+    # Only attempt name fallback for actual banks; asset managers without an
+    # explicit bank CERT mapping must not fuzzy-match unrelated institutions.
+    if sub_industry not in {"Diversified Banks", "Regional Banks"}:
+        return None
+
+    tokens = _bank_search_tokens(security)
+    if not tokens:
+        return None
+    hint = " ".join(tokens)
     payload = _fdic_json(
         "institutions",
         {
-            "search": f"NAME:{hint}",
+            "search": f'NAME:"{hint}"',
             "fields": "NAME,CERT,ACTIVE,ASSET,REPDTE,FED_RSSD",
             "limit": 25,
             "sort_by": "ASSET",
@@ -232,7 +265,12 @@ def _resolve_primary_fdic_bank(ticker: str, security: str) -> dict | None:
         active = str(row.get("ACTIVE", "")).strip()
         cert = finite(row.get("CERT"))
         asset = finite(row.get("ASSET"))
+        name_lower = str(row.get("NAME", "")).lower()
         if active not in {"1", "1.0", "True", "true"} or not np.isfinite(cert):
+            continue
+        # Require every distinctive token from the listed issuer name to appear
+        # in the FDIC institution name so generic words never match mega-banks.
+        if not all(re.search(rf"\b{re.escape(tok)}\b", name_lower) for tok in tokens):
             continue
         candidates.append((asset if np.isfinite(asset) else -1.0, row))
     if not candidates:
@@ -285,32 +323,40 @@ def build_financial_bank_metrics(constituents: pd.DataFrame) -> dict:
     """Build bank-only NIM, NPL and CET1 metrics from FDIC Call Report data.
 
     Scope: current S&P 500 Financials constituents whose GICS sub-industry is
-    bank-like and for which a primary active FDIC-insured bank subsidiary can
-    be resolved. NIM and CET1 are asset-weighted; NPL is gross-loan-weighted.
-    All FDIC ratios arrive in percentage points and are converted to unit
-    fractions for the dashboard.
+    bank-like (or explicitly mapped to a verified primary FDIC-insured bank
+    subsidiary). Each FDIC CERT is counted at most once. NIM and CET1 are
+    asset-weighted; NPL is gross-loan-weighted. All FDIC ratios arrive in
+    percentage points and are converted to unit fractions for the dashboard.
     """
     bank_universe = constituents.loc[
         (constituents["sector"] == "Financials")
-        & (constituents["sub_industry"].isin(BANK_SUBINDUSTRIES)),
+        & (
+            constituents["sub_industry"].isin(BANK_SUBINDUSTRIES)
+            | constituents["ticker"].isin(BANK_FDIC_CERTS)
+        ),
         ["ticker", "security", "sub_industry"],
     ].copy()
 
     resolved = []
     histories = []
+    seen_certs: set[int] = set()
     for _, rec in bank_universe.iterrows():
         ticker = str(rec["ticker"])
         security = str(rec["security"])
+        sub_industry = str(rec["sub_industry"])
         try:
-            bank = _resolve_primary_fdic_bank(ticker, security)
+            bank = _resolve_primary_fdic_bank(ticker, security, sub_industry)
             if not bank:
-                print(f"WARN FDIC no bank match: {ticker} {security}")
                 continue
             cert = int(float(bank["CERT"]))
+            if cert in seen_certs:
+                print(f"WARN FDIC duplicate CERT {cert} skipped for {ticker}")
+                continue
             hist = _fetch_fdic_bank_history(cert, limit=24)
             if hist.empty:
                 print(f"WARN FDIC no financials: {ticker} CERT {cert}")
                 continue
+            seen_certs.add(cert)
             hist["ticker"] = ticker
             hist["security"] = security
             hist["fdic_name"] = bank.get("NAME")
@@ -319,7 +365,7 @@ def build_financial_bank_metrics(constituents: pd.DataFrame) -> dict:
             resolved.append({
                 "ticker": ticker,
                 "security": security,
-                "sub_industry": rec["sub_industry"],
+                "sub_industry": sub_industry,
                 "fdic_name": bank.get("NAME"),
                 "cert": cert,
             })
@@ -332,6 +378,7 @@ def build_financial_bank_metrics(constituents: pd.DataFrame) -> dict:
             "ok": False,
             "matched": resolved,
             "candidate_count": int(len(bank_universe)),
+            "quarterly_history": pd.DataFrame(),
         }
 
     panel = pd.concat(histories, ignore_index=True)
@@ -381,16 +428,27 @@ def build_financial_bank_metrics(constituents: pd.DataFrame) -> dict:
             "ok": False,
             "matched": resolved,
             "candidate_count": int(len(bank_universe)),
+            "quarterly_history": pd.DataFrame(),
         }
 
-    latest = qdf.sort_values("report_date").iloc[-1]
-    trailing = qdf.sort_values("report_date").tail(20)
+    qdf = qdf.sort_values("report_date").reset_index(drop=True)
+    # Require the latest quarter to have broad bank participation so an early
+    # partial Call Report filing by 1-2 banks does not distort the headline.
+    min_latest_banks = max(3, int(len(resolved) * 0.5))
+    complete_q = qdf.loc[qdf[["nim_count", "npl_count", "cet1_count"]].max(axis=1) >= min_latest_banks]
+    if not complete_q.empty:
+        qdf = complete_q.reset_index(drop=True)
+
+    latest = qdf.iloc[-1]
+    trailing = qdf.tail(20).copy()
     avg = {
         key: float(pd.to_numeric(trailing[key], errors="coerce").dropna().mean())
         if pd.to_numeric(trailing[key], errors="coerce").notna().any()
         else np.nan
         for key in ["nim", "npl_ratio", "cet1_ratio"]
     }
+    history_out = trailing.copy()
+    history_out["report_date"] = pd.to_datetime(history_out["report_date"]).dt.strftime("%Y-%m-%d")
     return {
         "ok": True,
         "report_date": pd.Timestamp(latest["report_date"]).strftime("%Y-%m-%d"),
@@ -409,6 +467,7 @@ def build_financial_bank_metrics(constituents: pd.DataFrame) -> dict:
             "cet1": int(latest["cet1_count"]),
         },
         "matched": resolved,
+        "quarterly_history": history_out,
     }
 
 
@@ -458,7 +517,17 @@ def ttm(s: pd.Series):
         .sort_index(ascending=False)
         .head(4)
     )
-    return float(vals.sum()) if len(vals) >= 4 else np.nan
+    if len(vals) < 4:
+        return np.nan
+    idx = pd.to_datetime(vals.index, errors="coerce")
+    if idx.isna().any():
+        return np.nan
+    span_days = int((idx.max() - idx.min()).days)
+    # Four consecutive quarterly reports span ~270 days (3 intervals of ~91d).
+    # Reject gaps (e.g. missing quarter or semi-annual rows spanning >400d).
+    if span_days < 240 or span_days > 400:
+        return np.nan
+    return float(vals.sum())
 
 
 def latest(s: pd.Series):
@@ -577,8 +646,10 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
         dividends_paid = abs(div_y) if np.isfinite(div_y) else np.nan
     if not np.isfinite(interest_expense):
         interest_expense = nearest_value(a["interest_expense"], a["interest_expense"].index[0]) if not a["interest_expense"].empty else np.nan
-    if not np.isfinite(invested) and np.isfinite(debt) and np.isfinite(equity):
+    if np.isfinite(debt) and np.isfinite(equity):
         invested = debt + equity - (cash if np.isfinite(cash) else 0.0)
+    elif not np.isfinite(invested):
+        invested = latest(a["invested"])
 
     tr = tax_rate(ttm(q["tax"]), ttm(q["pretax"]))
     nopat = ebit * (1.0 - tr) if np.isfinite(ebit) else np.nan
@@ -716,15 +787,12 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
             else np.nan
         )
         interest_y = nearest_value(a["interest_expense"], d)
-        inv_y = nearest_value(a["invested"], d)
-        if (
-            not np.isfinite(inv_y)
-            and np.isfinite(debt_y)
-            and np.isfinite(eq_y)
-        ):
+        if np.isfinite(debt_y) and np.isfinite(eq_y):
             inv_y = debt_y + eq_y - (
                 cash_y if np.isfinite(cash_y) else 0.0
             )
+        else:
+            inv_y = nearest_value(a["invested"], d)
 
         tr_y = tax_rate(
             nearest_value(a["tax"], d),
@@ -776,7 +844,14 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
     return {"current": current, "history": years}
 
 
-def aggregate(rows: list[dict], sector_name: str) -> dict:
+def aggregate(
+    rows: list[dict],
+    sector_name: str,
+    *,
+    sector_cap_map: dict[str, float] | None = None,
+    sector_total_cap: float | None = None,
+    sector_constituent_count: int | None = None,
+) -> dict:
     def eligible(*fields):
         return [
             r
@@ -789,18 +864,29 @@ def aggregate(rows: list[dict], sector_name: str) -> dict:
             return np.nan
         return float(np.nansum([finite(r.get(field)) for r in rs]))
 
+    def pos_div(num, den):
+        den_f = finite(den)
+        return safe_div(num, den_f) if np.isfinite(den_f) and den_f > 0 else np.nan
+
     total_cap_rows = eligible("market_cap")
     total_cap = s(total_cap_rows, "market_cap")
     core_rows = eligible("market_cap", "revenue", "cfo")
-    coverage = safe_div(s(core_rows, "market_cap"), total_cap)
+    if sector_cap_map and sector_total_cap and np.isfinite(sector_total_cap) and sector_total_cap > 0:
+        covered_current_cap = float(
+            np.nansum([finite(sector_cap_map.get(str(r.get("ticker")))) for r in core_rows])
+        )
+        coverage = safe_div(covered_current_cap, sector_total_cap)
+    else:
+        coverage = safe_div(s(core_rows, "market_cap"), total_cap)
 
-    pe_rows = eligible("market_cap", "net_income")
-    pe_den = s(pe_rows, "net_income")
-    pe = (
-        safe_div(s(pe_rows, "market_cap"), pe_den)
-        if np.isfinite(pe_den) and pe_den > 0
+    constituent_coverage = (
+        safe_div(len(core_rows), sector_constituent_count)
+        if sector_constituent_count and sector_constituent_count > 0
         else np.nan
     )
+
+    pe_rows = eligible("market_cap", "net_income")
+    pe = pos_div(s(pe_rows, "market_cap"), s(pe_rows, "net_income"))
 
     ev_rows = eligible("market_cap", "debt", "cash", "ebitda")
     ev = (
@@ -810,22 +896,22 @@ def aggregate(rows: list[dict], sector_name: str) -> dict:
         if ev_rows
         else np.nan
     )
-    ev_ebitda = safe_div(ev, s(ev_rows, "ebitda"))
+    ev_ebitda = pos_div(ev, s(ev_rows, "ebitda"))
 
     lev_rows = eligible("debt", "cash", "ebitda")
-    net_debt_ebitda = safe_div(
+    net_debt_ebitda = pos_div(
         s(lev_rows, "debt") - s(lev_rows, "cash"),
         s(lev_rows, "ebitda"),
     )
 
     cfo_rows = eligible("cfo", "revenue")
-    cfo_margin = safe_div(
+    cfo_margin = pos_div(
         s(cfo_rows, "cfo"),
         s(cfo_rows, "revenue"),
     )
 
     cap_rows = eligible("capex", "cfo")
-    capex_cfo = safe_div(
+    capex_cfo = pos_div(
         s(cap_rows, "capex"),
         s(cap_rows, "cfo"),
     )
@@ -836,82 +922,67 @@ def aggregate(rows: list[dict], sector_name: str) -> dict:
         if fcf_rows
         else np.nan
     )
-    fcf_margin = safe_div(fcf, s(fcf_rows, "revenue"))
+    fcf_margin = pos_div(fcf, s(fcf_rows, "revenue"))
 
     fcfy_rows = eligible("cfo", "capex", "market_cap")
-    fcf_yield = safe_div(
+    fcf_yield = pos_div(
         s(fcfy_rows, "cfo") - s(fcfy_rows, "capex"),
         s(fcfy_rows, "market_cap"),
     )
 
     roic_rows = eligible("nopat", "invested_capital")
-    roic = safe_div(
+    roic = pos_div(
         s(roic_rows, "nopat"),
         s(roic_rows, "invested_capital"),
     )
 
     margin_rows = eligible("ebitda", "revenue")
-    ebitda_margin = safe_div(
+    ebitda_margin = pos_div(
         s(margin_rows, "ebitda"),
         s(margin_rows, "revenue"),
     )
 
     roe_rows = eligible("net_income", "equity")
-    roe = safe_div(
+    roe = pos_div(
         s(roe_rows, "net_income"),
         s(roe_rows, "equity"),
     )
 
     roa_rows = eligible("net_income", "assets")
-    roa = safe_div(
+    roa = pos_div(
         s(roa_rows, "net_income"),
         s(roa_rows, "assets"),
     )
 
     margin_rows_fin = eligible("net_income", "revenue")
-    net_margin = safe_div(
+    net_margin = pos_div(
         s(margin_rows_fin, "net_income"),
         s(margin_rows_fin, "revenue"),
     )
 
     mcap_assets_rows = eligible("market_cap", "assets")
-    market_cap_assets = safe_div(
+    market_cap_assets = pos_div(
         s(mcap_assets_rows, "market_cap"),
         s(mcap_assets_rows, "assets"),
     )
 
     revenue_assets_rows = eligible("revenue", "assets")
-    revenue_assets = safe_div(
+    revenue_assets = pos_div(
         s(revenue_assets_rows, "revenue"),
         s(revenue_assets_rows, "assets"),
     )
 
     pb_rows = eligible("market_cap", "equity")
-    pb_den = s(pb_rows, "equity")
-    p_book = (
-        safe_div(s(pb_rows, "market_cap"), pb_den)
-        if np.isfinite(pb_den) and pb_den > 0
-        else np.nan
-    )
+    p_book = pos_div(s(pb_rows, "market_cap"), s(pb_rows, "equity"))
 
     ptbv_rows = eligible("market_cap", "tangible_equity")
-    ptbv_den = s(ptbv_rows, "tangible_equity")
-    p_tbv = (
-        safe_div(s(ptbv_rows, "market_cap"), ptbv_den)
-        if np.isfinite(ptbv_den) and ptbv_den > 0
-        else np.nan
-    )
+    p_tbv = pos_div(s(ptbv_rows, "market_cap"), s(ptbv_rows, "tangible_equity"))
 
     rotce_rows = eligible("net_income", "tangible_equity")
-    rotce_den = s(rotce_rows, "tangible_equity")
-    rotce = (
-        safe_div(s(rotce_rows, "net_income"), rotce_den)
-        if np.isfinite(rotce_den) and rotce_den > 0
-        else np.nan
-    )
+    rotce = pos_div(s(rotce_rows, "net_income"), s(rotce_rows, "tangible_equity"))
 
     div_rows = eligible("dividends_paid", "market_cap")
-    dividend_yield = safe_div(
+    dividend_yield = pos_div(
         s(div_rows, "dividends_paid"),
         s(div_rows, "market_cap"),
     )
@@ -924,38 +995,34 @@ def aggregate(rows: list[dict], sector_name: str) -> dict:
     cet1_ratio = np.nan
 
     asset_rows = eligible("debt", "assets")
-    debt_assets = safe_div(
+    debt_assets = pos_div(
         s(asset_rows, "debt"),
         s(asset_rows, "assets"),
     )
 
     equity_asset_rows = eligible("equity", "assets")
-    equity_assets = safe_div(
+    equity_assets = pos_div(
         s(equity_asset_rows, "equity"),
         s(equity_asset_rows, "assets"),
     )
-    assets_equity = safe_div(
+    assets_equity = pos_div(
         s(equity_asset_rows, "assets"),
         s(equity_asset_rows, "equity"),
     )
 
     intcov_rows = eligible("ebit", "interest_expense")
-    interest_coverage = safe_div(
+    interest_coverage = pos_div(
         s(intcov_rows, "ebit"),
         s(intcov_rows, "interest_expense"),
     )
 
     ffo_rows = eligible("ffo_proxy", "market_cap")
     ffo_proxy_total = s(ffo_rows, "ffo_proxy")
-    ffo_proxy_yield = safe_div(
+    ffo_proxy_yield = pos_div(
         ffo_proxy_total,
         s(ffo_rows, "market_cap"),
     )
-    p_ffo_proxy = (
-        safe_div(s(ffo_rows, "market_cap"), ffo_proxy_total)
-        if np.isfinite(ffo_proxy_total) and ffo_proxy_total > 0
-        else np.nan
-    )
+    p_ffo_proxy = pos_div(s(ffo_rows, "market_cap"), ffo_proxy_total)
 
     if sector_name == "Financials":
         ev_ebitda = np.nan
@@ -997,6 +1064,8 @@ def aggregate(rows: list[dict], sector_name: str) -> dict:
         "ffo_proxy_yield": ffo_proxy_yield,
         "p_ffo_proxy": p_ffo_proxy,
         "coverage_pct": coverage,
+        "constituent_coverage_pct": constituent_coverage,
+        "core_constituents": int(len(core_rows)),
     }
 
 
@@ -1032,6 +1101,57 @@ def download_prices(tickers: list[str]) -> pd.DataFrame:
     return out.sort_index()
 
 
+def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
+    snapshot_cols = [
+        "as_of",
+        "sector",
+        "constituents",
+        "coverage_pct",
+        "pe_ttm",
+        "ev_ebitda",
+        "fcf_yield",
+        "net_debt_ebitda",
+        "cfo_margin",
+        "capex_cfo",
+        "fcf_margin",
+        "roic",
+        "ebitda_margin",
+        "roe",
+        "roa",
+        "net_margin",
+        "p_book",
+        "p_tbv",
+        "rotce",
+        "nim",
+        "npl_ratio",
+        "cet1_ratio",
+        "dividend_yield",
+        "debt_assets",
+        "equity_assets",
+        "interest_coverage",
+        "ffo_proxy_yield",
+        "p_ffo_proxy",
+    ]
+    cols = [c for c in snapshot_cols if c in summary_df.columns]
+    fresh = summary_df[cols].copy()
+    if SNAPSHOTS_PATH.exists():
+        try:
+            existing = pd.read_csv(SNAPSHOTS_PATH)
+        except Exception:
+            existing = pd.DataFrame(columns=cols)
+    else:
+        existing = pd.DataFrame(columns=cols)
+
+    combined = pd.concat([existing, fresh], ignore_index=True)
+    combined = (
+        combined.drop_duplicates(subset=["as_of", "sector"], keep="last")
+        .sort_values(["as_of", "sector"])
+        .reset_index(drop=True)
+    )
+    combined.to_csv(SNAPSHOTS_PATH, index=False)
+    return combined
+
+
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1039,6 +1159,11 @@ def main():
     existing_summary = (
         pd.read_csv(SUMMARY_PATH)
         if SUMMARY_PATH.exists()
+        else pd.DataFrame()
+    )
+    existing_history = (
+        pd.read_csv(HISTORY_PATH)
+        if HISTORY_PATH.exists()
         else pd.DataFrame()
     )
     fdic_bank_metrics = build_financial_bank_metrics(constituents)
@@ -1081,33 +1206,74 @@ def main():
         for h in r["history"]
     ]
 
+    sector_cap_maps: dict[str, dict[str, float]] = {}
+    sector_total_caps: dict[str, float] = {}
+    sector_counts: dict[str, int] = {}
+    for sector_name in SECTOR_ORDER:
+        cur_members = [r for r in current_rows if r["sector"] == sector_name]
+        cap_map = {
+            str(r["ticker"]): finite(r.get("market_cap"))
+            for r in cur_members
+            if np.isfinite(finite(r.get("market_cap"))) and finite(r.get("market_cap")) > 0
+        }
+        sector_cap_maps[sector_name] = cap_map
+        sector_total_caps[sector_name] = float(sum(cap_map.values()))
+        sector_counts[sector_name] = len(cur_members)
+
     annual_out = []
+    excluded_years: dict[str, list[dict]] = {}
     for sector_name in SECTOR_ORDER:
         sector_hist = [
             r
             for r in history_rows
             if r["sector"] == sector_name
         ]
-        years = sorted(
-            {r["year"] for r in sector_hist},
-            reverse=True,
-        )[:5]
-        for year in sorted(years):
+        all_years = sorted({r["year"] for r in sector_hist}, reverse=True)
+        complete_year_rows = []
+        for year in all_years:
+            year_members = [r for r in sector_hist if r["year"] == year]
             row = aggregate(
-                [
-                    r
-                    for r in sector_hist
-                    if r["year"] == year
-                ],
+                year_members,
                 sector_name,
+                sector_cap_map=sector_cap_maps[sector_name],
+                sector_total_cap=sector_total_caps[sector_name],
+                sector_constituent_count=sector_counts[sector_name],
             )
+            w_cov = finite(row.get("coverage_pct"))
+            c_cov = finite(row.get("constituent_coverage_pct"))
+            core_n = int(row.get("core_constituents") or 0)
+            is_complete = (
+                core_n >= 5
+                and np.isfinite(w_cov)
+                and w_cov >= MIN_HISTORY_WEIGHT_COVERAGE
+                and np.isfinite(c_cov)
+                and c_cov >= MIN_HISTORY_CONSTITUENT_COVERAGE
+            )
+            if not is_complete:
+                excluded_years.setdefault(sector_name, []).append({
+                    "year": int(year),
+                    "core_constituents": core_n,
+                    "weight_coverage": round(w_cov, 4) if np.isfinite(w_cov) else None,
+                    "constituent_coverage": round(c_cov, 4) if np.isfinite(c_cov) else None,
+                })
+                continue
             row.update(
                 {
                     "sector": sector_name,
                     "year": year,
                 }
             )
-            annual_out.append(row)
+            complete_year_rows.append(row)
+
+        if complete_year_rows:
+            annual_out.extend(sorted(complete_year_rows[:5], key=lambda x: x["year"]))
+        elif not existing_history.empty and "sector" in existing_history.columns:
+            prev_hist = existing_history.loc[
+                existing_history["sector"].astype(str) == sector_name
+            ]
+            if not prev_hist.empty:
+                annual_out.extend(prev_hist.to_dict("records"))
+                print(f"WARN {sector_name}: no complete history years; preserved prior history")
 
     hist_df = pd.DataFrame(annual_out)
     metric_cols = [
@@ -1143,17 +1309,41 @@ def main():
 
     summary_rows = []
     as_of = datetime.now(timezone.utc).date().isoformat()
+    preserved_sectors: list[str] = []
     for sector_name in SECTOR_ORDER:
         cur_members = [
             r
             for r in current_rows
             if r["sector"] == sector_name
         ]
-        cur = aggregate(cur_members, sector_name)
+        cur = aggregate(
+            cur_members,
+            sector_name,
+            sector_cap_map=sector_cap_maps[sector_name],
+            sector_total_cap=sector_total_caps[sector_name],
+            sector_constituent_count=sector_counts[sector_name],
+        )
+        cur_cov = finite(cur.get("coverage_pct"))
+        if (
+            (not np.isfinite(cur_cov) or cur_cov < 0.50)
+            and not existing_summary.empty
+            and "sector" in existing_summary.columns
+        ):
+            prev_sec = existing_summary.loc[
+                existing_summary["sector"].astype(str) == sector_name
+            ]
+            if not prev_sec.empty:
+                summary_rows.append(prev_sec.iloc[0].to_dict())
+                preserved_sectors.append(sector_name)
+                print(f"WARN {sector_name}: low current coverage ({cur_cov}); preserved prior snapshot")
+                continue
+
         h = (
             hist_df.loc[hist_df["sector"] == sector_name]
             .sort_values("year")
             .tail(5)
+            if not hist_df.empty and "sector" in hist_df.columns
+            else pd.DataFrame()
         )
         row = {
             "sector": sector_name,
@@ -1213,6 +1403,11 @@ def main():
     summary_df = pd.DataFrame(summary_rows)
     summary_df.to_csv(SUMMARY_PATH, index=False)
     hist_df.to_csv(HISTORY_PATH, index=False)
+    snapshots_df = _upsert_snapshots(summary_df)
+
+    bank_hist = fdic_bank_metrics.get("quarterly_history")
+    if isinstance(bank_hist, pd.DataFrame) and not bank_hist.empty:
+        bank_hist.to_csv(BANK_HISTORY_PATH, index=False)
 
     meta = {
         "as_of": as_of,
@@ -1223,14 +1418,21 @@ def main():
             "ratios from the FDIC BankFind Suite API"
         ),
         "universe_method": (
-            "Current S&P 500 constituents backcast to their available annual "
+            "Current S&P 500 constituents backcast to their complete annual "
             "financial history"
         ),
         "companies_requested": len(tickers),
         "companies_processed": len(company_results),
-        "history_window": "latest up to 5 available fiscal years",
+        "preserved_sectors": preserved_sectors,
+        "snapshot_dates_count": int(snapshots_df["as_of"].nunique()) if not snapshots_df.empty else 0,
+        "history_window": (
+            f"latest up to 5 complete fiscal years "
+            f"(>= {int(MIN_HISTORY_WEIGHT_COVERAGE * 100)}% sector market-cap weight "
+            f"and >= {int(MIN_HISTORY_CONSTITUENT_COVERAGE * 100)}% constituent coverage)"
+        ),
+        "excluded_incomplete_years": excluded_years,
         "financials_bank_regulatory": {
-            "source": "FDIC BankFind Suite API",
+            "source": "FDIC BankFind Suite API (explicit verified CERT mapping)",
             "report_date": fdic_bank_metrics.get("report_date"),
             "matched_count": fdic_bank_metrics.get("matched_count", 0),
             "candidate_count": fdic_bank_metrics.get("candidate_count", 0),
@@ -1243,8 +1445,17 @@ def main():
                 "not simple averages of company ratios."
             ),
             (
+                "Historical fiscal years with incomplete reporting coverage "
+                "(e.g. partial non-calendar fiscal year filings) are excluded from "
+                "annual history and 5Y averages so minority-sample distortions do not skew benchmarks."
+            ),
+            (
                 "Historical market cap uses fiscal-date close multiplied by "
                 "reported shares outstanding when available; current shares are a fallback."
+            ),
+            (
+                "Invested Capital is computed consistently as Total Debt + Stockholders' Equity - Cash "
+                "whenever debt and equity are available."
             ),
             (
                 "Financials excludes corporate-style net debt/EBITDA, FCF, ROIC "
@@ -1256,10 +1467,15 @@ def main():
                 "no book-value proxy is substituted."
             ),
             (
-                "Financials NIM, NPL Ratio and CET1 Ratio use the current S&P 500 bank-like "
-                "Financials subset matched to primary active FDIC-insured bank subsidiaries. "
+                "Financials NIM, NPL Ratio and CET1 Ratio use S&P 500 bank constituents "
+                "mapped to verified primary active FDIC-insured bank CERTs (deduplicated by CERT). "
                 "NIM and CET1 are asset-weighted; NPL is weighted by gross loans. "
-                "Their 5Y Avg uses the latest up to 20 quarterly aggregate observations."
+                "Their 5Y Avg uses the latest up to 20 quarterly aggregate observations, "
+                "persisted in financials_bank_regulatory_history.csv."
+            ),
+            (
+                "Point-in-time sector snapshots are appended idempotently to "
+                "sp500_sector_fundamentals_snapshots.csv for historical backtracking."
             ),
             (
                 "Dividend Yield is a trailing cash-dividend yield based on reported cash dividends "
@@ -1273,7 +1489,7 @@ def main():
         ],
     }
     META_PATH.write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2),
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 

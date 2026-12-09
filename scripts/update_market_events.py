@@ -5,11 +5,10 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import requests
 from bs4 import BeautifulSoup
@@ -23,29 +22,76 @@ HEADERS = {
 TIMEOUT = 20
 
 PRIORITY_SOURCES = (
-    "reuters", "bloomberg", "financial times", "wall street journal", "cnbc",
+    "reuters", "bloomberg", "financial times", "wall street journal", "wsj", "cnbc",
     "associated press", "ap news", "white house", "federal reserve", "bls",
     "bureau of labor statistics", "commerce department", "federal register",
     "nvidia", "openai", "deepseek", "european commission",
 )
 
+# Exclude commentary, previews, explainers, live-blogs and routine punditry
+# from being stamped onto historical price charts as discrete shock events.
+NOISE_HEADLINE_RE = re.compile(
+    r"\b("
+    r"explained|live\s+news|live\s+updates|latest\s+live|await|awaits|waiting|"
+    r"what\s+.*means|how\s+.*could|sees\s+no\s+need|tells\s+traders|"
+    r"watch\s+the\s+data|markets?\s+in\s+flux|opinion|commentary|analysis|"
+    r"could\s+shift|faces\s+two|how['’]s\s+the|settle\s+mixed|steadies|"
+    r"slips\s+from|edges\s+up|preview|ahead\s+of"
+    r")\b",
+    flags=re.I,
+)
+
 HIGH_IMPACT_WORDS = (
     "launch", "launches", "launched", "unveil", "unveils", "unveiled", "release", "released",
-    "rate cut", "cuts rates", "rate hike", "raises rates", "hikes rates",
-    "executive order", "final rule", "export control", "ban", "sanction", "tariff",
-    "attack", "strikes", "invasion", "war", "ceasefire", "hormuz", "blockade",
-    "oil surge", "oil jumps", "oil spikes", "supply disruption", "production cut",
+    "rate cut", "cuts rates", "rate hike", "raises rates", "hikes rates", "rate decision",
+    "executive order", "final rule", "export control", "export controls", "ban", "bans",
+    "sanction", "sanctions", "tariff", "tariffs", "curb", "curbs",
+    "attack", "attacks", "strike", "strikes", "invasion", "ceasefire", "hormuz", "blockade",
+    "oil surge", "oil surges", "oil jumps", "oil spikes", "supply disruption", "production cut",
     "hotter than expected", "cooler than expected", "inflation surprise", "cpi surprise",
 )
+
+# Minimum spacing (days) between auto-discovered events of the same label so
+# prolonged conflicts/themes do not stamp vertical lines every single day.
+DEFAULT_COOLDOWN_DAYS = 10
+THEME_COOLDOWN_DAYS = {
+    "NVIDIA 重要新品 / 架构发布": 3,
+    "DeepSeek 重要发布 / 市场冲击": 5,
+    "AI监管 / 出口管制重大变化": 10,
+    "FOMC 利率政策重大变化": 14,
+    "美国 CPI shock": 20,
+    "中东地缘 / 油价重大冲击": 14,
+    "俄乌战争重大升级 / 缓和": 14,
+    "贸易 / 关税 / 出口管制冲击": 10,
+}
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def stable_id(category: str, date: str, label: str) -> str:
-    raw = f"{category}|{date}|{label}".lower().encode("utf-8")
+def stable_id(category: str, event_date: str, label: str) -> str:
+    raw = f"{category}|{event_date}|{label}".lower().encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:16]
+
+
+def strip_publisher_suffix(headline: str) -> str:
+    text = re.sub(r"\s+", " ", str(headline or "")).strip()
+    return re.sub(r"\s+-\s+[^-]{2,60}$", "", text).strip()
+
+
+def headline_fingerprint(headline: str) -> str:
+    core = strip_publisher_suffix(headline).lower()
+    return re.sub(r"[^a-z0-9]+", " ", core).strip()
+
+
+def is_priority_source(source: str) -> bool:
+    src = str(source or "").lower()
+    return any(p in src for p in PRIORITY_SOURCES)
+
+
+def _has_phrase(text: str, phrase: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(phrase.lower())}\b", text))
 
 
 def request_text(url: str, *, params: dict[str, Any] | None = None) -> str:
@@ -103,21 +149,34 @@ def google_news_items(query: str, days: int = 2) -> list[dict[str, Any]]:
 
 
 def news_score(title: str, source: str, extra_keywords: tuple[str, ...] = ()) -> int:
-    text = title.lower()
-    src = source.lower()
-    score = 35
-    if any(x in src for x in PRIORITY_SOURCES):
-        score += 25
-    score += min(30, 10 * sum(1 for x in HIGH_IMPACT_WORDS if x in text))
-    score += min(20, 10 * sum(1 for x in extra_keywords if x in text))
+    # Only authoritative sources may generate chart-level high-impact events.
+    if not is_priority_source(source):
+        return 0
+    core_title = strip_publisher_suffix(title)
+    if not core_title or NOISE_HEADLINE_RE.search(core_title):
+        return 0
+
+    text = core_title.lower()
+    impact_hits = sum(1 for x in HIGH_IMPACT_WORDS if _has_phrase(text, x))
+    theme_hits = sum(1 for x in extra_keywords if _has_phrase(text, x))
+    if impact_hits == 0 or theme_hits == 0:
+        return 0
+
+    score = 45 + min(30, 15 * impact_hits) + min(25, 10 * theme_hits)
     return min(score, 100)
 
 
-def choose_one_per_day(items: list[dict[str, Any]], *, category: str, label: str, extra_keywords: tuple[str, ...]) -> list[dict[str, Any]]:
+def choose_one_per_day(
+    items: list[dict[str, Any]],
+    *,
+    category: str,
+    label: str,
+    extra_keywords: tuple[str, ...],
+) -> list[dict[str, Any]]:
     best: dict[str, tuple[int, dict[str, Any]]] = {}
     for item in items:
         score = news_score(item["title"], item["source"], extra_keywords)
-        if score < 70:
+        if score < 85:
             continue
         day = item["published"].date().isoformat()
         if day not in best or score > best[day][0]:
@@ -161,13 +220,13 @@ def discover_news_events() -> list[dict[str, Any]]:
             "query": 'AI regulation export control chips executive order AI Act final rule',
             "category": "AI监管",
             "label": "AI监管 / 出口管制重大变化",
-            "keywords": ("regulation", "rule", "export", "control", "ai act", "executive order"),
+            "keywords": ("regulation", "rule", "export", "control", "ai act", "executive order", "curb"),
         },
         {
             "query": 'Federal Reserve FOMC rate cut hike interest rates decision',
             "category": "利率",
             "label": "FOMC 利率政策重大变化",
-            "keywords": ("federal reserve", "fomc", "rate cut", "rate hike"),
+            "keywords": ("federal reserve", "fomc", "rate cut", "rate hike", "rate decision"),
         },
         {
             "query": 'US CPI hotter colder than expected inflation surprise markets',
@@ -191,7 +250,7 @@ def discover_news_events() -> list[dict[str, Any]]:
             "query": 'US China tariffs trade war semiconductors export controls',
             "category": "贸易",
             "label": "贸易 / 关税 / 出口管制冲击",
-            "keywords": ("tariff", "trade", "china", "export control", "semiconductor"),
+            "keywords": ("tariff", "trade", "china", "export control", "semiconductor", "curb"),
         },
     ]
 
@@ -218,7 +277,7 @@ def discover_nvidia_official() -> list[dict[str, Any]]:
 
     product_words = ("blackwell", "rubin", "gpu", "platform", "accelerator", "ai factory", "dgx", "grace")
     action_words = ("launch", "unveil", "introduc", "announce")
-    cutoff = datetime.now(timezone.utc).timestamp() - 3 * 86400
+    cutoff = datetime.now(timezone.utc).timestamp() - 4 * 86400
     out = []
     for item in root.findall(".//item"):
         title = re.sub(r"\s+", " ", (item.findtext("title") or "").strip())
@@ -254,53 +313,63 @@ def discover_nvidia_official() -> list[dict[str, Any]]:
 def parse_fomc_schedule() -> list[dict[str, Any]]:
     """Store upcoming FOMC decision dates from the official Fed calendar.
 
-    These are persisted as scheduled events and are not drawn on the historical
-    sector chart until a separate high-impact event is detected/confirmed.
+    Uses the structured ``.fomc-meeting`` HTML containers so minutes-release
+    dates (which appear in sibling columns) are never mistaken for meetings.
     """
     url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
     try:
-        text = BeautifulSoup(request_text(url), "html.parser").get_text(" ", strip=True)
+        soup = BeautifulSoup(request_text(url), "html.parser")
     except Exception:
         return []
 
-    now = datetime.now(timezone.utc)
-    current_year = now.year
+    now_d = datetime.now(timezone.utc).date()
+    valid_years = {now_d.year, now_d.year + 1}
     months = {
-        "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
-        "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12,
+        "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+        "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6,
+        "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9,
+        "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
     }
     out = []
-    for year in (current_year, current_year + 1):
-        start_marker = f"{year} FOMC Meetings"
-        pos = text.find(start_marker)
-        if pos < 0:
+    seen_dates: set[str] = set()
+
+    for panel in soup.select("div.panel"):
+        heading = panel.select_one(".panel-heading")
+        if not heading:
             continue
-        tail = text[pos + len(start_marker):]
-        # Stop before the next year's heading if present.
-        next_marker = f"{year + 1} FOMC Meetings"
-        next_pos = tail.find(next_marker)
-        section = tail[:next_pos] if next_pos >= 0 else tail[:5000]
-        pattern = re.compile(
-            r"\b(" + "|".join(months) + r")\s+(\d{1,2})(?:-(\d{1,2}))?\*?\b"
-        )
-        seen = set()
-        for match in pattern.finditer(section):
-            month_name, first_day, second_day = match.groups()
-            # Prevent statement/minutes release dates from being mistaken for meetings:
-            # a meeting date should appear near the beginning of the month block and
-            # is unique per month in the regular calendar.
-            month = months[month_name]
-            if month in seen:
+        m_year = re.search(r"\b(20\d{2})\s+FOMC\s+Meetings\b", heading.get_text(" ", strip=True))
+        if not m_year:
+            continue
+        year = int(m_year.group(1))
+        if year not in valid_years:
+            continue
+
+        for row in panel.select("div.fomc-meeting"):
+            m_el = row.select_one(".fomc-meeting__month")
+            d_el = row.select_one(".fomc-meeting__date")
+            if not m_el or not d_el:
                 continue
-            seen.add(month)
-            end_day = int(second_day or first_day)
+            month_raw = m_el.get_text(" ", strip=True).lower()
+            date_raw = d_el.get_text(" ", strip=True)
+            # Handle split-month meetings such as "April/May" -> end month is May.
+            month_parts = [p.strip().rstrip(".") for p in month_raw.split("/") if p.strip()]
+            if not month_parts or month_parts[-1] not in months:
+                continue
+            end_month = months[month_parts[-1]]
+            nums = [int(n) for n in re.findall(r"\d{1,2}", date_raw)]
+            if not nums:
+                continue
+            end_day = nums[-1]
             try:
-                d = datetime(year, month, end_day, tzinfo=timezone.utc)
+                d = date(year, end_month, end_day)
             except ValueError:
                 continue
-            if d.date() < now.date():
+            if d < now_d:
                 continue
-            date_str = d.date().isoformat()
+            date_str = d.isoformat()
+            if date_str in seen_dates:
+                continue
+            seen_dates.add(date_str)
             out.append({
                 "event_id": stable_id("利率", date_str, "FOMC 决议日"),
                 "kind": "point",
@@ -314,6 +383,7 @@ def parse_fomc_schedule() -> list[dict[str, Any]]:
                 "source": "Federal Reserve",
                 "source_url": url,
             })
+
     return out
 
 
@@ -323,7 +393,7 @@ def parse_cpi_schedule() -> list[dict[str, Any]]:
         soup = BeautifulSoup(request_text(url), "html.parser")
     except Exception:
         return []
-    now = datetime.now(timezone.utc)
+    now_d = datetime.now(timezone.utc).date()
     out = []
     for row in soup.find_all("tr"):
         cells = [re.sub(r"\s+", " ", c.get_text(" ", strip=True)) for c in row.find_all(["th", "td"])]
@@ -333,13 +403,13 @@ def parse_cpi_schedule() -> list[dict[str, Any]]:
         parsed = None
         for fmt in ("%b. %d, %Y", "%B %d, %Y", "%b %d, %Y"):
             try:
-                parsed = datetime.strptime(date_text, fmt).replace(tzinfo=timezone.utc)
+                parsed = datetime.strptime(date_text, fmt).date()
                 break
             except ValueError:
                 pass
-        if parsed is None or parsed.date() < now.date():
+        if parsed is None or parsed < now_d:
             continue
-        date_str = parsed.date().isoformat()
+        date_str = parsed.isoformat()
         out.append({
             "event_id": stable_id("宏观", date_str, "美国 CPI 发布"),
             "kind": "point",
@@ -356,20 +426,138 @@ def parse_cpi_schedule() -> list[dict[str, Any]]:
     return out
 
 
-def merge_events(old_events: list[dict[str, Any]], new_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: dict[str, dict[str, Any]] = {}
+def _parse_iso_date(value: Any) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _passes_quality_filter(event: dict[str, Any]) -> bool:
+    if not isinstance(event, dict):
+        return False
+    status = str(event.get("status", "")).lower()
+    if status == "confirmed":
+        return True
+    source = str(event.get("source", ""))
+    headline = str(event.get("headline", ""))
+    if not is_priority_source(source):
+        return False
+    if headline and NOISE_HEADLINE_RE.search(strip_publisher_suffix(headline)):
+        return False
+    conf = float(event.get("confidence") or 0)
+    return conf >= 0.85
+
+
+def merge_and_prune_events(
+    old_events: list[dict[str, Any]],
+    new_events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    # 1. Merge by event_id, keeping higher-confidence version and preserving original detected_at.
+    by_id: dict[str, dict[str, Any]] = {}
     for event in old_events + new_events:
-        if not isinstance(event, dict):
+        if not _passes_quality_filter(event):
             continue
-        key = str(event.get("event_id") or stable_id(str(event.get("category")), str(event.get("date") or event.get("start")), str(event.get("label"))))
-        if key not in merged:
-            merged[key] = event
+        key = str(
+            event.get("event_id")
+            or stable_id(
+                str(event.get("category")),
+                str(event.get("date") or event.get("start")),
+                str(event.get("label")),
+            )
+        )
+        if key not in by_id:
+            by_id[key] = dict(event)
             continue
-        old_conf = float(merged[key].get("confidence") or 0)
+        old_ev = by_id[key]
+        old_conf = float(old_ev.get("confidence") or 0)
         new_conf = float(event.get("confidence") or 0)
-        if new_conf >= old_conf:
-            merged[key] = {**merged[key], **event}
-    return sorted(merged.values(), key=lambda e: str(e.get("date") or e.get("start") or ""))
+        if new_conf > old_conf or (
+            str(event.get("status", "")).lower() == "confirmed"
+            and str(old_ev.get("status", "")).lower() != "confirmed"
+        ):
+            merged_ev = {**old_ev, **event}
+            if old_ev.get("detected_at"):
+                merged_ev["detected_at"] = old_ev["detected_at"]
+            by_id[key] = merged_ev
+
+    # 2. Enforce headline deduplication and per-label cooldown chronologically.
+    ordered = sorted(
+        by_id.values(),
+        key=lambda e: (
+            str(e.get("date") or e.get("start") or ""),
+            0 if str(e.get("status", "")).lower() == "confirmed" else 1,
+            -float(e.get("confidence") or 0),
+        ),
+    )
+    kept: list[dict[str, Any]] = []
+    seen_headlines: set[str] = set()
+    last_date_by_label: dict[str, date] = {}
+
+    for ev in ordered:
+        fp = headline_fingerprint(ev.get("headline", ""))
+        if fp and fp in seen_headlines:
+            continue
+        ev_date = _parse_iso_date(ev.get("date") or ev.get("start"))
+        label = str(ev.get("label", ""))
+        is_confirmed = str(ev.get("status", "")).lower() == "confirmed"
+        cooldown = THEME_COOLDOWN_DAYS.get(label, DEFAULT_COOLDOWN_DAYS)
+        prev_date = last_date_by_label.get(label)
+        if not is_confirmed and ev_date and prev_date and (ev_date - prev_date).days < cooldown:
+            continue
+        kept.append(ev)
+        if fp:
+            seen_headlines.add(fp)
+        if ev_date:
+            last_date_by_label[label] = ev_date
+
+    return kept
+
+
+def merge_scheduled_events(
+    old_scheduled: list[dict[str, Any]],
+    new_scheduled: list[dict[str, Any]],
+    *,
+    today_utc: date | None = None,
+) -> list[dict[str, Any]]:
+    today_utc = today_utc or datetime.now(timezone.utc).date()
+    # When fresh official calendar entries were fetched for a label (e.g. FOMC
+    # or CPI), prefer the freshly parsed official schedule over stale rows so
+    # previously mis-parsed dates (such as minutes release dates) are purged.
+    refreshed_labels = {str(e.get("label", "")) for e in new_scheduled if isinstance(e, dict)}
+    pool = [
+        e for e in old_scheduled
+        if isinstance(e, dict) and str(e.get("label", "")) not in refreshed_labels
+    ] + [e for e in new_scheduled if isinstance(e, dict)]
+
+    merged: dict[str, dict[str, Any]] = {}
+    for event in pool:
+        ev_date = _parse_iso_date(event.get("date") or event.get("start"))
+        if ev_date is None or ev_date < today_utc:
+            continue
+        key = str(
+            event.get("event_id")
+            or stable_id(str(event.get("category")), str(event.get("date")), str(event.get("label")))
+        )
+        merged[key] = dict(event)
+    return sorted(merged.values(), key=lambda e: str(e.get("date") or ""))
+
+
+def _semantic_snapshot(events: list[dict[str, Any]], scheduled: list[dict[str, Any]]) -> str:
+    def _strip_volatile(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for r in rows:
+            item = {k: v for k, v in r.items() if k != "detected_at"}
+            out.append(item)
+        return out
+
+    return json.dumps(
+        {"events": _strip_volatile(events), "scheduled_events": _strip_volatile(scheduled)},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
 
 
 def main() -> int:
@@ -396,19 +584,33 @@ def main() -> int:
     except Exception as exc:
         failures.append(f"cpi:{exc}")
 
+    old_events = existing.get("events", []) or []
+    old_scheduled = existing.get("scheduled_events", []) or []
+    final_events = merge_and_prune_events(old_events, discovered)
+    final_scheduled = merge_scheduled_events(old_scheduled, scheduled)
+
+    changed = _semantic_snapshot(old_events, old_scheduled) != _semantic_snapshot(final_events, final_scheduled)
+    summary = {
+        "changed": changed,
+        "discovered_count": len(discovered),
+        "scheduled_count": len(scheduled),
+        "persisted_events": len(final_events),
+        "persisted_scheduled": len(final_scheduled),
+        "failures": failures,
+    }
+    if not changed and DATA_PATH.exists():
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
     payload = {
         "updated_at": now_iso(),
-        "events": merge_events(existing.get("events", []), discovered),
-        "scheduled_events": merge_events(existing.get("scheduled_events", []), scheduled),
-        "last_run": {
-            "discovered_count": len(discovered),
-            "scheduled_count": len(scheduled),
-            "failures": failures,
-        },
+        "events": final_events,
+        "scheduled_events": final_scheduled,
+        "last_run": summary,
     }
     DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
     DATA_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(payload["last_run"], ensure_ascii=False))
+    print(json.dumps(summary, ensure_ascii=False))
     return 0
 
 

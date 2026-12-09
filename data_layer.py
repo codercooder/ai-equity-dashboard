@@ -83,7 +83,7 @@ def download_history(tickers: tuple[str, ...], period: str = "10y") -> pd.DataFr
     return px.sort_index()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def download_regular_closes(tickers: tuple[str, ...], period: str = "5d") -> pd.DataFrame:
     """Unadjusted regular-session daily closes for completed-session return snapshots."""
     data = yf.download(
@@ -136,55 +136,78 @@ def download_volume_history(tickers: tuple[str, ...], period: str = "6mo") -> pd
     return vol.sort_index()
 
 
+def _fetch_single_market_cap(ticker: str) -> tuple[str, float | None]:
+    obj = yf.Ticker(ticker)
+    value = None
+    try:
+        fi = obj.fast_info
+        if hasattr(fi, "get"):
+            value = fi.get("market_cap") or fi.get("marketCap")
+        if value is None and hasattr(fi, "market_cap"):
+            value = fi.market_cap
+    except Exception:
+        pass
+
+    if value is None:
+        try:
+            value = obj.info.get("marketCap")
+        except Exception:
+            pass
+
+    try:
+        value = float(value)
+        if np.isfinite(value) and value > 0:
+            return ticker, value
+    except Exception:
+        pass
+    return ticker, None
+
+
 @st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
 def market_caps(tickers: tuple[str, ...]) -> dict[str, float]:
-    """Market cap with fast_info first and info.marketCap as fallback."""
+    """Market cap with fast_info first and info.marketCap as fallback (concurrent)."""
     out: dict[str, float] = {}
-
-    for ticker in tickers:
-        obj = yf.Ticker(ticker)
-        value = None
-
-        try:
-            fi = obj.fast_info
-            if hasattr(fi, "get"):
-                value = fi.get("market_cap") or fi.get("marketCap")
-            if value is None and hasattr(fi, "market_cap"):
-                value = fi.market_cap
-        except Exception:
-            pass
-
-        if value is None:
+    if not tickers:
+        return out
+    with ThreadPoolExecutor(max_workers=min(8, len(tickers))) as pool:
+        futures = [pool.submit(_fetch_single_market_cap, t) for t in tickers]
+        for fut in as_completed(futures):
             try:
-                value = obj.info.get("marketCap")
+                ticker, val = fut.result()
+                if val is not None:
+                    out[ticker] = val
             except Exception:
-                pass
-
-        try:
-            value = float(value)
-            if np.isfinite(value) and value > 0:
-                out[ticker] = value
-        except Exception:
-            pass
-
+                continue
     return out
+
+
+def _fetch_single_fundamental(ticker: str) -> tuple[str, dict]:
+    try:
+        info = yf.Ticker(ticker).info
+        return ticker, {
+            "forwardPE": info.get("forwardPE"),
+            "longName": info.get("longName") or info.get("shortName") or NAME_MAP.get(ticker, ticker),
+        }
+    except Exception:
+        return ticker, {
+            "forwardPE": None,
+            "longName": NAME_MAP.get(ticker, ticker),
+        }
 
 
 @st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
 def fundamentals_for(tickers: tuple[str, ...]) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for ticker in tickers:
-        try:
-            info = yf.Ticker(ticker).info
-            out[ticker] = {
-                "forwardPE": info.get("forwardPE"),
-                "longName": info.get("longName") or info.get("shortName") or NAME_MAP.get(ticker, ticker),
-            }
-        except Exception:
-            out[ticker] = {
-                "forwardPE": None,
-                "longName": NAME_MAP.get(ticker, ticker),
-            }
+    if not tickers:
+        return out
+    with ThreadPoolExecutor(max_workers=min(6, len(tickers))) as pool:
+        futures = [pool.submit(_fetch_single_fundamental, t) for t in tickers]
+        for fut in as_completed(futures):
+            try:
+                ticker, item = fut.result()
+                out[ticker] = item
+            except Exception:
+                continue
     return out
 
 
@@ -206,214 +229,99 @@ def twelve_data_enabled() -> bool:
     return bool(_twelve_data_key())
 
 
-@st.cache_data(ttl=45, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def twelve_data_quotes(tickers: tuple[str, ...]) -> dict[str, dict]:
     key = _twelve_data_key()
-    if not key:
+    if not key or not tickers:
         return {}
 
-    try:
-        r = requests.get(
-            "https://api.twelvedata.com/quote",
-            params={"symbol": ",".join(tickers), "apikey": key},
-            timeout=12,
-        )
-        r.raise_for_status()
-        payload = r.json()
-    except Exception:
-        return {}
-
-    if len(tickers) == 1 and isinstance(payload, dict) and "symbol" in payload:
-        payload = {tickers[0]: payload}
-    if not isinstance(payload, dict):
+    unique_tickers = tuple(dict.fromkeys(t for t in tickers if t))
+    if not unique_tickers:
         return {}
 
     out: dict[str, dict] = {}
-    for ticker in tickers:
-        item = payload.get(ticker, {})
-        if isinstance(item, dict) and item.get("status") != "error":
-            out[ticker] = item
+    # Request in modest batches so a single oversized query cannot fail the whole set.
+    chunk_size = 20
+    for i in range(0, len(unique_tickers), chunk_size):
+        chunk = unique_tickers[i : i + chunk_size]
+        try:
+            r = requests.get(
+                "https://api.twelvedata.com/quote",
+                params={"symbol": ",".join(chunk), "apikey": key},
+                timeout=12,
+            )
+            r.raise_for_status()
+            payload = r.json()
+        except Exception:
+            continue
+
+        if len(chunk) == 1 and isinstance(payload, dict) and "symbol" in payload:
+            payload = {chunk[0]: payload}
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("status") == "error" and "code" in payload:
+            # Rate limit or invalid key on this batch; stop sending further chunks.
+            break
+
+        for ticker in chunk:
+            item = payload.get(ticker, {})
+            if isinstance(item, dict) and item.get("status") != "error" and item.get("close") is not None:
+                out[ticker] = item
     return out
 
-@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
-def twelve_data_history(symbol: str, start_date: str = "2010-01-01") -> pd.Series:
-    """Daily close history from Twelve Data for instruments not carried by Yahoo."""
-    key = _twelve_data_key()
-    if not key or not symbol:
-        return pd.Series(dtype=float)
+
+def _fetch_single_yahoo_latest(ticker: str) -> tuple[str, dict | None]:
     try:
-        r = requests.get(
-            "https://api.twelvedata.com/time_series",
-            params={
-                "symbol": symbol,
-                "interval": "1day",
-                "start_date": start_date,
-                "outputsize": 5000,
-                "order": "ASC",
-                "apikey": key,
-            },
-            timeout=15,
-        )
-        r.raise_for_status()
-        payload = r.json()
-        values = payload.get("values", []) if isinstance(payload, dict) else []
-        rows = []
-        for item in values:
-            try:
-                dt = pd.to_datetime(item.get("datetime"), errors="coerce")
-                close = float(item.get("close"))
-            except Exception:
-                continue
-            if pd.isna(dt) or not np.isfinite(close):
-                continue
-            rows.append((pd.Timestamp(dt).tz_localize(None), close))
-        if not rows:
-            return pd.Series(dtype=float)
-        out = pd.Series(dict(rows), name=symbol, dtype=float).sort_index()
-        out.index = pd.to_datetime(out.index).tz_localize(None)
-        return out[~out.index.duplicated(keep="last")]
-    except Exception:
-        return pd.Series(dtype=float)
+        obj = yf.Ticker(ticker)
+        fi = obj.fast_info
+        last_price = fi.get("last_price") if hasattr(fi, "get") else fi.last_price
+        prev_close = fi.get("previous_close") if hasattr(fi, "get") else fi.previous_close
+        hist = obj.history(period="5d", interval="1d", auto_adjust=False)
 
+        volume = None
+        close = None
+        regular_prev = None
+        close_date = None
+        if not hist.empty:
+            closes = pd.to_numeric(hist["Close"], errors="coerce").dropna()
+            if not closes.empty:
+                close = float(closes.iloc[-1])
+                close_date = pd.Timestamp(closes.index[-1]).tz_localize(None)
+                if len(closes) >= 2:
+                    regular_prev = float(closes.iloc[-2])
+            if "Volume" in hist.columns and pd.notna(hist["Volume"].iloc[-1]):
+                volume = float(hist["Volume"].iloc[-1])
 
-@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
-def csi300_history() -> pd.Series:
-    """CSI 300 daily history using the canonical Shanghai index code 000300 (SHA)."""
-    try:
-        r = requests.get(
-            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
-            params={
-                "secid": "1.000300",
-                "klt": "101",
-                "fqt": "0",
-                "beg": "20100101",
-                "end": "20500101",
-                "fields1": "f1,f2,f3,f4,f5,f6",
-                "fields2": "f51,f52,f53,f54,f55,f56",
-            },
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=15,
-        )
-        r.raise_for_status()
-        payload = r.json()
-        klines = ((payload or {}).get("data") or {}).get("klines") or []
-        rows = []
-        for line in klines:
-            parts = str(line).split(",")
-            if len(parts) < 3:
-                continue
-            try:
-                dt = pd.to_datetime(parts[0], errors="coerce")
-                close = float(parts[2])
-            except Exception:
-                continue
-            if pd.isna(dt) or not np.isfinite(close):
-                continue
-            rows.append((pd.Timestamp(dt).tz_localize(None), close))
-        if not rows:
-            return pd.Series(dtype=float)
-        out = pd.Series(dict(rows), name="000300:SHA", dtype=float).sort_index()
-        return out[~out.index.duplicated(keep="last")]
-    except Exception:
-        return pd.Series(dtype=float)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def csi300_quote() -> dict:
-    """Latest CSI 300 quote; regular close after the Shanghai session ends."""
-    try:
-        r = requests.get(
-            "https://push2.eastmoney.com/api/qt/stock/get",
-            params={
-                "secid": "1.000300",
-                "fields": "f43,f58,f60,f170",
-                "fltt": "2",
-                "invt": "2",
-            },
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=10,
-        )
-        r.raise_for_status()
-        data = (r.json() or {}).get("data") or {}
-        price = data.get("f43")
-        prev = data.get("f60")
-        price = float(price) if price not in (None, "-") else None
-        prev = float(prev) if prev not in (None, "-") else None
-        return {
-            "price": price,
-            "previous_close": prev,
-            "name": data.get("f58") or "沪深300",
-            "symbol": "000300:SHA",
+        return ticker, {
+            "price": float(last_price) if last_price is not None and np.isfinite(float(last_price)) else close,
+            "previous_close": (
+                float(prev_close)
+                if prev_close is not None and np.isfinite(float(prev_close))
+                else regular_prev
+            ),
+            "volume": volume,
+            "regular_close": close,
+            "regular_prev_close": regular_prev,
+            "regular_close_date": close_date,
         }
     except Exception:
-        return {}
+        return ticker, None
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def nasdaq_index_snapshot(symbol: str) -> dict:
-    """Best-effort current/close snapshot from Nasdaq Global Index Watch."""
-    if not symbol:
-        return {}
-    try:
-        r = requests.get(
-            f"https://indexes.nasdaq.com/Index/Overview/{symbol}",
-            headers={
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36"
-            },
-            timeout=12,
-        )
-        r.raise_for_status()
-        txt = html_lib.unescape(re.sub(r"<[^>]+>", " ", r.text))
-        txt = re.sub(r"\s+", " ", txt)
-        m = re.search(
-            r"Summary Details.*?Last\s+([0-9,]+(?:\.[0-9]+)?).*?Previous Close\s+([0-9,]+(?:\.[0-9]+)?)",
-            txt,
-            flags=re.I,
-        )
-        if not m:
-            m = re.search(
-                rf"{re.escape(symbol)}.*?DATA AS OF.*?([0-9,]+(?:\.[0-9]+)?).*?Previous Close\s+([0-9,]+(?:\.[0-9]+)?)",
-                txt,
-                flags=re.I,
-            )
-        if not m:
-            return {}
-        return {
-            "price": float(m.group(1).replace(",", "")),
-            "previous_close": float(m.group(2).replace(",", "")),
-            "symbol": symbol,
-        }
-    except Exception:
-        return {}
-
-
-@st.cache_data(ttl=60, show_spinner=False)
 def yahoo_latest(tickers: tuple[str, ...]) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for ticker in tickers:
-        try:
-            obj = yf.Ticker(ticker)
-            fi = obj.fast_info
-            last_price = fi.get("last_price") if hasattr(fi, "get") else fi.last_price
-            prev_close = fi.get("previous_close") if hasattr(fi, "get") else fi.previous_close
-            hist = obj.history(period="5d", interval="1d", auto_adjust=False)
-
-            volume = None
-            close = None
-            if not hist.empty:
-                if pd.notna(hist["Volume"].iloc[-1]):
-                    volume = float(hist["Volume"].iloc[-1])
-                if pd.notna(hist["Close"].iloc[-1]):
-                    close = float(hist["Close"].iloc[-1])
-
-            out[ticker] = {
-                "price": float(last_price) if last_price is not None else close,
-                "previous_close": float(prev_close) if prev_close is not None else None,
-                "volume": volume,
-                "regular_close": close,
-            }
-        except Exception:
-            continue
+    if not tickers:
+        return out
+    with ThreadPoolExecutor(max_workers=min(6, len(tickers))) as pool:
+        futures = [pool.submit(_fetch_single_yahoo_latest, t) for t in tickers]
+        for fut in as_completed(futures):
+            try:
+                ticker, item = fut.result()
+                if item is not None:
+                    out[ticker] = item
+            except Exception:
+                continue
     return out
 
 
@@ -741,7 +649,15 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
         if s is None or s.empty:
             return np.nan
         vals = pd.to_numeric(s, errors="coerce").dropna().sort_index(ascending=False).head(4)
-        return float(vals.sum()) if len(vals) >= 4 else np.nan
+        if len(vals) < 4:
+            return np.nan
+        idx = pd.to_datetime(vals.index, errors="coerce")
+        if idx.isna().any():
+            return np.nan
+        span_days = int((idx.max() - idx.min()).days)
+        if span_days < 240 or span_days > 400:
+            return np.nan
+        return float(vals.sum())
 
     def _latest(s: pd.Series) -> float:
         if s is None or s.empty:
@@ -978,6 +894,16 @@ def valuation_history(ticker: str) -> pd.DataFrame:
     return result
 
 
+@st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
+def _earnings_dates(ticker: str) -> pd.DataFrame:
+    """Shared cached Yahoo earnings dates table used by EPS and upcoming-events views."""
+    try:
+        earnings = yf.Ticker(ticker).get_earnings_dates(limit=100)
+        return earnings if isinstance(earnings, pd.DataFrame) else pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()
+
+
 @st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
 def eps_history(ticker: str) -> pd.DataFrame:
     """Historical reported quarterly EPS and a rolling four-quarter TTM EPS.
@@ -987,12 +913,7 @@ def eps_history(ticker: str) -> pd.DataFrame:
     quarterly EPS observations. Missing history is left missing rather than
     backfilled from another security.
     """
-    try:
-        obj = yf.Ticker(ticker)
-        earnings = obj.get_earnings_dates(limit=100)
-    except Exception:
-        earnings = None
-
+    earnings = _earnings_dates(ticker)
     if earnings is None or earnings.empty:
         return pd.DataFrame(columns=["Quarterly EPS", "TTM EPS"])
 
@@ -1016,8 +937,20 @@ def eps_history(ticker: str) -> pd.DataFrame:
     if eps.empty:
         return pd.DataFrame(columns=["Quarterly EPS", "TTM EPS"])
 
-    # Some feeds can include duplicate timestamps around the same earnings event.
+    # Deduplicate exact and near-duplicate announcement timestamps for the same
+    # fiscal quarter (Yahoo occasionally lists two entries 1-2 days apart).
     eps = eps[~eps.index.duplicated(keep="last")]
+    dedup_dates: list[pd.Timestamp] = []
+    dedup_vals: list[float] = []
+    for dt, val in eps.items():
+        if dedup_dates and (dt - dedup_dates[-1]).days < 35:
+            dedup_dates[-1] = dt
+            dedup_vals[-1] = float(val)
+        else:
+            dedup_dates.append(dt)
+            dedup_vals.append(float(val))
+    eps = pd.Series(dedup_vals, index=pd.DatetimeIndex(dedup_dates), name="Quarterly EPS")
+
     out = pd.DataFrame({"Quarterly EPS": eps})
     out["TTM EPS"] = out["Quarterly EPS"].rolling(4, min_periods=4).sum()
     return out
@@ -1185,18 +1118,16 @@ def company_event_snapshot(ticker: str) -> dict[str, list[dict]]:
         if len(upcoming) >= 3:
             break
 
-    # Yahoo earnings dates. Include only future dates.
-    try:
-        earnings = obj.get_earnings_dates(limit=24)
-    except Exception:
-        earnings = None
+    # Yahoo earnings dates (shared cache with eps_history). Include only future dates.
+    earnings = _earnings_dates(ticker)
 
     if earnings is not None and not earnings.empty:
-        dates = pd.to_datetime(earnings.index, utc=True, errors="coerce")
-        for dt in dates:
-            if pd.isna(dt):
-                continue
-            dt_et = dt.tz_convert(ET)
+        dates = sorted(
+            dt.tz_convert(ET)
+            for dt in pd.to_datetime(earnings.index, utc=True, errors="coerce")
+            if pd.notna(dt)
+        )
+        for dt_et in dates:
             if dt_et >= now - pd.Timedelta(hours=6):
                 upcoming.append({
                     "date": dt_et.strftime("%Y-%m-%d"),
@@ -1354,16 +1285,28 @@ _NEWS_ALIASES = {
 }
 
 
+_AMBIGUOUS_TICKERS = {"ARM", "NOW", "TER", "BE", "GE", "MA", "MU", "V", "ZS", "DELL"}
+
+
 def _normalise_news_title(title: str) -> str:
     text = html_lib.unescape(str(title or "")).strip()
     text = re.sub(r"\s+", " ", text)
     return text
 
 
+def _strip_news_publisher_suffix(title: str) -> str:
+    text = _normalise_news_title(title)
+    return re.sub(r"\s+-\s+[^-]{2,60}$", "", text).strip()
+
+
+def _has_word(text: str, phrase: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(phrase.strip().lower())}\b", text))
+
+
 def _headline_sentiment(title: str) -> str:
-    text = _normalise_news_title(title).lower()
-    pos = sum(1 for kw in _POSITIVE_NEWS_KEYWORDS if kw in text)
-    neg = sum(1 for kw in _NEGATIVE_NEWS_KEYWORDS if kw in text)
+    text = _strip_news_publisher_suffix(title).lower()
+    pos = sum(1 for kw in _POSITIVE_NEWS_KEYWORDS if _has_word(text, kw))
+    neg = sum(1 for kw in _NEGATIVE_NEWS_KEYWORDS if _has_word(text, kw))
     if pos > neg:
         return "正面"
     if neg > pos:
@@ -1372,15 +1315,15 @@ def _headline_sentiment(title: str) -> str:
 
 
 def _news_importance(title: str, source: str) -> int:
-    text = _normalise_news_title(title).lower()
+    text = _strip_news_publisher_suffix(title).lower()
     src = str(source or "").lower()
     score = 0
     if any(s in src for s in _NEWS_PRIORITY_SOURCES):
         score += 2
-    kw_hits = sum(1 for kw in _NEWS_IMPORTANT_KEYWORDS if kw in text)
+    kw_hits = sum(1 for kw in _NEWS_IMPORTANT_KEYWORDS if _has_word(text, kw))
     score += min(3, kw_hits)
     # Headlines carrying explicit market-moving language get an additional point.
-    if any(kw in text for kw in _POSITIVE_NEWS_KEYWORDS + _NEGATIVE_NEWS_KEYWORDS):
+    if any(_has_word(text, kw) for kw in _POSITIVE_NEWS_KEYWORDS + _NEGATIVE_NEWS_KEYWORDS):
         score += 1
     return score
 
@@ -1394,7 +1337,7 @@ def _news_importance_label(score: int) -> str:
 
 
 def _news_event_type(title: str) -> str:
-    text = _normalise_news_title(title).lower()
+    text = _strip_news_publisher_suffix(title).lower()
     buckets = [
         ("财报 / 指引", ("earnings", "revenue", "profit", "eps", "guidance", "forecast", "outlook")),
         ("产品 / 技术", ("launch", "unveil", "product", "chip", "gpu", "platform", "software", "model", "technology")),
@@ -1403,13 +1346,13 @@ def _news_event_type(title: str) -> str:
         ("合作 / 订单", ("partnership", "partner", "contract", "order", "deal", "supplier", "customer")),
         ("监管 / 法律", ("regulator", "antitrust", "investigation", "probe", "lawsuit", "settlement", "ban", "recall", "fda", "approval", "trial")),
         ("分析师评级", ("upgrade", "downgrade", "price target", "outperform", "underperform", "overweight", "underweight")),
-        ("管理层", (" ceo", " cfo", "chief executive", "chief financial", "resign", "appoint", "management")),
+        ("管理层", ("ceo", "cfo", "chief executive", "chief financial", "resign", "appoint", "management")),
         ("资本回报 / 融资", ("buyback", "repurchase", "dividend", "offering", "bond", "debt", "financing")),
         ("宏观 / 贸易政策", ("tariff", "export", "sanction", "trade restriction", "china", "rate cut", "interest rate")),
         ("会议 / Investor Event", ("conference", "investor day", "capital markets day", "fireside", "keynote", "presentation")),
     ]
     for label, keywords in buckets:
-        if any(keyword in text for keyword in keywords):
+        if any(_has_word(text, keyword) for keyword in keywords):
             return label
     return "其他"
 
@@ -1420,7 +1363,7 @@ def _aliases_for_ticker(ticker: str, name: str) -> tuple[str, ...]:
     name_clean = re.sub(r"\s+", " ", name_clean).strip().lower()
     if len(name_clean) >= 4:
         aliases.append(name_clean)
-    if len(ticker) >= 3:
+    if len(ticker) >= 3 and ticker.upper() not in _AMBIGUOUS_TICKERS:
         aliases.append(ticker.lower())
     # Preserve order while deduplicating.
     return tuple(dict.fromkeys(a.strip().lower() for a in aliases if a and a.strip()))
@@ -1449,7 +1392,18 @@ def _parse_google_news_sector(sector: str, members: tuple[tuple[str, str], ...],
     except Exception:
         return []
 
-    alias_map = {ticker: _aliases_for_ticker(ticker, name) for ticker, name in members}
+    alias_patterns = {
+        ticker: re.compile(
+            r"\b(?:" + "|".join(re.escape(a) for a in _aliases_for_ticker(ticker, name)) + r")\b",
+            flags=re.I,
+        )
+        for ticker, name in members
+        if _aliases_for_ticker(ticker, name)
+    }
+    cashtag_patterns = {
+        ticker: re.compile(rf"(?:\$|\()({re.escape(ticker)})(?:\b|\))")
+        for ticker, _ in members
+    }
     now_utc = pd.Timestamp.now(tz="UTC")
     cutoff = now_utc - pd.Timedelta(days=lookback_days)
     out: list[dict] = []
@@ -1459,7 +1413,8 @@ def _parse_google_news_sector(sector: str, members: tuple[tuple[str, str], ...],
         if not title:
             continue
         link = (item.findtext("link") or "").strip()
-        description = _normalise_news_title(item.findtext("description") or "")
+        description_raw = re.sub(r"<[^>]+>", " ", item.findtext("description") or "")
+        description = _normalise_news_title(description_raw)
         source_node = item.find("source")
         source = _normalise_news_title(source_node.text if source_node is not None else "") or "Google News"
         pub_raw = item.findtext("pubDate")
@@ -1470,15 +1425,13 @@ def _parse_google_news_sector(sector: str, members: tuple[tuple[str, str], ...],
         if pd.notna(dt) and dt < cutoff:
             continue
 
-        haystack = f"{title} {description}".lower()
+        haystack_raw = f"{_strip_news_publisher_suffix(title)} {description}"
         related = []
-        for ticker, aliases in alias_map.items():
-            if any(alias in haystack for alias in aliases):
+        for ticker, _ in members:
+            pat = alias_patterns.get(ticker)
+            if (pat and pat.search(haystack_raw)) or cashtag_patterns[ticker].search(haystack_raw):
                 related.append(ticker)
 
-        # Google matched the sector query but the title/snippet may omit the company
-        # name. In that case keep only headlines with obvious market-moving language;
-        # they are still useful, but do not invent a company association.
         if not related:
             continue
 
@@ -1499,7 +1452,7 @@ def _parse_google_news_sector(sector: str, members: tuple[tuple[str, str], ...],
     return out
 
 
-@st.cache_data(ttl=60 * 15, show_spinner=False)
+@st.cache_data(ttl=60 * 30, show_spinner=False)
 def company_news_feed(
     sectors: tuple[tuple[str, tuple[tuple[str, str], ...]], ...],
     lookback_days: int = 7,
@@ -1526,10 +1479,12 @@ def company_news_feed(
             columns=["published", "source", "title", "sentiment", "event_type", "companies", "sector", "url", "importance", "importance_label"]
         )
 
-    # Merge duplicate syndicated headlines and union their company tags.
+    # Merge duplicate syndicated headlines (stripping trailing publisher names)
+    # and union their company tags.
     merged: dict[str, dict] = {}
     for row in rows:
-        key = re.sub(r"[^a-z0-9]+", " ", str(row.get("title", "")).lower()).strip()
+        core = _strip_news_publisher_suffix(str(row.get("title", "")))
+        key = re.sub(r"[^a-z0-9]+", " ", core.lower()).strip()
         if not key:
             continue
         if key not in merged:
@@ -1537,16 +1492,23 @@ def company_news_feed(
             merged[key]["companies"] = set(row.get("companies", []))
         else:
             merged[key]["companies"].update(row.get("companies", []))
-            # Keep the newest timestamp and the highest importance score.
+            # Prefer higher importance (e.g. primary publisher) and newest timestamp.
+            old_imp = int(merged[key].get("importance", 0))
+            new_imp = int(row.get("importance", 0))
             old_dt = merged[key].get("published")
             new_dt = row.get("published")
-            if pd.notna(new_dt) and (pd.isna(old_dt) or new_dt > old_dt):
-                merged[key]["published"] = new_dt
+            if new_imp > old_imp or (
+                new_imp == old_imp and pd.notna(new_dt) and (pd.isna(old_dt) or new_dt > old_dt)
+            ):
+                if pd.notna(new_dt):
+                    merged[key]["published"] = new_dt
                 if row.get("url"):
                     merged[key]["url"] = row.get("url")
                 if row.get("source"):
                     merged[key]["source"] = row.get("source")
-            merged[key]["importance"] = max(int(merged[key].get("importance", 0)), int(row.get("importance", 0)))
+                merged[key]["title"] = row.get("title")
+            merged[key]["importance"] = max(old_imp, new_imp)
+            merged[key]["importance_label"] = _news_importance_label(merged[key]["importance"])
 
     clean_rows = []
     for row in merged.values():

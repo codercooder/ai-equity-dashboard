@@ -3,12 +3,11 @@ name: Update S&P 500 sector fundamentals
 on:
   workflow_dispatch:
   schedule:
-    - cron: "30 6 * * 6"
+    - cron: "30 6 1,15 * *"
   push:
     branches:
       - main
     paths:
-      - "sector_fundamentals_view.py"
       - "scripts/update_sp500_sector_fundamentals.py"
       - ".github/workflows/update_sector_fundamentals.yml"
 
@@ -37,7 +36,7 @@ jobs:
       - name: Commit sector fundamental changes
         shell: bash
         run: |
-          git add data/sp500_sector_fundamentals.csv data/sp500_sector_fundamentals_history.csv data/sp500_sector_fundamentals_meta.json
+          git add data/sp500_sector_fundamentals.csv data/sp500_sector_fundamentals_history.csv data/sp500_sector_fundamentals_snapshots.csv data/financials_bank_regulatory_history.csv data/sp500_sector_fundamentals_meta.json
           if git diff --cached --quiet; then
             echo "No sector fundamental changes."
             exit 0

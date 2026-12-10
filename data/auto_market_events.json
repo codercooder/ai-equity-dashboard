@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-07T08:17:47Z",
+  "updated_at": "2026-12-10T10:23:19Z",
   "events": [
     {
       "event_id": "d80f3d8ebcaf62b4",
@@ -154,19 +154,6 @@
   ],
   "scheduled_events": [
     {
-      "event_id": "65f4a18de5703972",
-      "kind": "point",
-      "date": "2026-12-09",
-      "label": "FOMC 决议日",
-      "category": "利率",
-      "importance": "High",
-      "status": "scheduled",
-      "confidence": 1.0,
-      "auto_generated": true,
-      "source": "Federal Reserve",
-      "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
-    },
-    {
       "event_id": "67fc06dec49e3041",
       "kind": "point",
       "date": "2026-12-10",
@@ -297,9 +284,9 @@
       "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
     },
     {
-      "event_id": "f7136d7d04ff4593",
+      "event_id": "8940e97fb0f9304c",
       "kind": "point",
-      "date": "2027-12-08",
+      "date": "2027-11-17",
       "label": "FOMC 决议日",
       "category": "利率",
       "importance": "High",
@@ -313,10 +300,9 @@
   "last_run": {
     "changed": true,
     "discovered_count": 0,
-    "scheduled_count": 0,
+    "scheduled_count": 8,
     "persisted_events": 10,
-    "persisted_scheduled": 12,
-    "failures": [],
-    "note": "Pruned legacy noisy events and expired/mis-parsed scheduled entries"
+    "persisted_scheduled": 11,
+    "failures": []
   }
 }

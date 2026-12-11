@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-10T10:23:19Z",
+  "updated_at": "2026-12-11T11:34:13Z",
   "events": [
     {
       "event_id": "d80f3d8ebcaf62b4",
@@ -154,19 +154,6 @@
   ],
   "scheduled_events": [
     {
-      "event_id": "67fc06dec49e3041",
-      "kind": "point",
-      "date": "2026-12-10",
-      "label": "美国 CPI 发布",
-      "category": "宏观",
-      "importance": "Medium",
-      "status": "scheduled",
-      "confidence": 1.0,
-      "auto_generated": true,
-      "source": "U.S. Bureau of Labor Statistics",
-      "source_url": "https://www.bls.gov/schedule/news_release/cpi.htm"
-    },
-    {
       "event_id": "6dbe05d70e30d171",
       "kind": "point",
       "date": "2027-01-13",
@@ -302,7 +289,7 @@
     "discovered_count": 0,
     "scheduled_count": 8,
     "persisted_events": 10,
-    "persisted_scheduled": 11,
+    "persisted_scheduled": 10,
     "failures": []
   }
 }

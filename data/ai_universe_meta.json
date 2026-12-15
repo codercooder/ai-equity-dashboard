@@ -1,0 +1,571 @@
+{
+  "stocks_as_of": "2026-12-14",
+  "benchmarks_as_of": "2026-12-15",
+  "updated_at_utc": "2026-12-15T03:31:38Z",
+  "price_source": "alpaca+yahoo_fallback",
+  "finnhub_enabled": true,
+  "tickers_count": 56,
+  "snapshot_dates_count": 1,
+  "tickers": {
+    "AAPL": {
+      "market_cap": 4834420762680.946,
+      "forward_pe": null,
+      "long_name": "Apple Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 332.67,
+      "eod_prev_close": 338.65,
+      "eod_date": "2026-12-14",
+      "eod_volume": 46961848.0
+    },
+    "AMAT": {
+      "market_cap": 235912697848.44473,
+      "forward_pe": null,
+      "long_name": "Applied Materials Inc",
+      "meta_source": "finnhub",
+      "eod_close": 297.27,
+      "eod_prev_close": 309.87,
+      "eod_date": "2026-12-14",
+      "eod_volume": 7754357.0
+    },
+    "AMD": {
+      "market_cap": 669975674063.8802,
+      "forward_pe": null,
+      "long_name": "Advanced Micro Devices, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 408.5,
+      "eod_prev_close": 420.28,
+      "eod_date": "2026-12-14",
+      "eod_volume": 22554491.0
+    },
+    "AMZN": {
+      "market_cap": 2738751508779.5796,
+      "forward_pe": null,
+      "long_name": "Amazon.com Inc",
+      "meta_source": "finnhub",
+      "eod_close": 253.28,
+      "eod_prev_close": 252.39,
+      "eod_date": "2026-12-14",
+      "eod_volume": 38399356.0
+    },
+    "ANET": {
+      "market_cap": 239073634817.82135,
+      "forward_pe": null,
+      "long_name": "Arista Networks, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 189.23,
+      "eod_prev_close": 189.56,
+      "eod_date": "2026-12-14",
+      "eod_volume": 6478718.0
+    },
+    "ARM": {
+      "market_cap": 162768394775.0,
+      "forward_pe": null,
+      "long_name": "ARM Holdings PLC",
+      "meta_source": "finnhub",
+      "eod_close": 151.9,
+      "eod_prev_close": 156.95,
+      "eod_date": "2026-12-14",
+      "eod_volume": 4081160.0
+    },
+    "AVGO": {
+      "market_cap": 1661796053665.8289,
+      "forward_pe": null,
+      "long_name": "Broadcom Inc",
+      "meta_source": "finnhub",
+      "eod_close": 348.12,
+      "eod_prev_close": 350.8,
+      "eod_date": "2026-12-14",
+      "eod_volume": 36365634.0
+    },
+    "BE": {
+      "market_cap": 52227751327.93966,
+      "forward_pe": null,
+      "long_name": "Bloom Energy Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 176.65,
+      "eod_prev_close": 175.94,
+      "eod_date": "2026-12-14",
+      "eod_volume": 10092722.0
+    },
+    "CEG": {
+      "market_cap": 82874122392.60507,
+      "forward_pe": null,
+      "long_name": "Constellation Energy Corp",
+      "meta_source": "finnhub",
+      "eod_close": 235.7,
+      "eod_prev_close": 225.93,
+      "eod_date": "2026-12-14",
+      "eod_volume": 5641801.0
+    },
+    "COHR": {
+      "market_cap": 49657222707.06585,
+      "forward_pe": null,
+      "long_name": "Coherent Corp.",
+      "meta_source": "finnhub",
+      "eod_close": 252.12,
+      "eod_prev_close": 255.83,
+      "eod_date": "2026-12-14",
+      "eod_volume": 8390598.0
+    },
+    "CRM": {
+      "market_cap": 130941998584.3407,
+      "forward_pe": null,
+      "long_name": "Salesforce, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 164.5,
+      "eod_prev_close": 164.55,
+      "eod_date": "2026-12-14",
+      "eod_volume": 7585122.0
+    },
+    "CRWD": {
+      "market_cap": 234295828724.7579,
+      "forward_pe": null,
+      "long_name": "CrowdStrike Holdings, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 227.34,
+      "eod_prev_close": 231.4,
+      "eod_date": "2026-12-14",
+      "eod_volume": 7583892.0
+    },
+    "DDOG": {
+      "market_cap": 63557285956.263985,
+      "forward_pe": null,
+      "long_name": "Datadog Inc",
+      "meta_source": "finnhub",
+      "eod_close": 176.0,
+      "eod_prev_close": 165.35,
+      "eod_date": "2026-12-14",
+      "eod_volume": 6120870.0
+    },
+    "DELL": {
+      "market_cap": 186916572370.79654,
+      "forward_pe": null,
+      "long_name": "Dell Technologies Inc",
+      "meta_source": "finnhub",
+      "eod_close": 298.61,
+      "eod_prev_close": 300.8,
+      "eod_date": "2026-12-14",
+      "eod_volume": 8268206.0
+    },
+    "DLR": {
+      "market_cap": 60865066582.07466,
+      "forward_pe": null,
+      "long_name": "Digital Realty Trust, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 160.88,
+      "eod_prev_close": 162.65,
+      "eod_date": "2026-12-14",
+      "eod_volume": 2125180.0
+    },
+    "EQIX": {
+      "market_cap": 96853141830.99455,
+      "forward_pe": null,
+      "long_name": "Equinix, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 978.43,
+      "eod_prev_close": 985.81,
+      "eod_date": "2026-12-14",
+      "eod_volume": 398306.0
+    },
+    "ESTC": {
+      "market_cap": 8079654758.560993,
+      "forward_pe": null,
+      "long_name": "Elastic N.V.",
+      "meta_source": "finnhub",
+      "eod_close": 76.44,
+      "eod_prev_close": 77.0,
+      "eod_date": "2026-12-14",
+      "eod_volume": 1775505.0
+    },
+    "ETN": {
+      "market_cap": 123329322177.05354,
+      "forward_pe": null,
+      "long_name": "Eaton Corporation PLC",
+      "meta_source": "finnhub",
+      "eod_close": 317.45,
+      "eod_prev_close": 320.37,
+      "eod_date": "2026-12-14",
+      "eod_volume": 3153843.0
+    },
+    "GE": {
+      "market_cap": 349686292675.6155,
+      "forward_pe": null,
+      "long_name": "General Electric Company",
+      "meta_source": "finnhub",
+      "eod_close": 338.4,
+      "eod_prev_close": 346.19,
+      "eod_date": "2026-12-14",
+      "eod_volume": 5560392.0
+    },
+    "GEV": {
+      "market_cap": 186221490606.6949,
+      "forward_pe": null,
+      "long_name": "GE Vernova Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 703.58,
+      "eod_prev_close": 684.93,
+      "eod_date": "2026-12-14",
+      "eod_volume": 3838707.0
+    },
+    "GOOGL": {
+      "market_cap": 3277457459999.9995,
+      "forward_pe": null,
+      "long_name": "Alphabet Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 266.59,
+      "eod_prev_close": 268.85,
+      "eod_date": "2026-12-14",
+      "eod_volume": 33477267.0
+    },
+    "GTLB": {
+      "market_cap": 7884283097.043522,
+      "forward_pe": null,
+      "long_name": "GitLab Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 47.41,
+      "eod_prev_close": 48.62,
+      "eod_date": "2026-12-14",
+      "eod_volume": 2438000.0
+    },
+    "HPE": {
+      "market_cap": 54548197907.60856,
+      "forward_pe": null,
+      "long_name": "Hewlett Packard Enterprise Company",
+      "meta_source": "finnhub",
+      "eod_close": 41.45,
+      "eod_prev_close": 42.14,
+      "eod_date": "2026-12-14",
+      "eod_volume": 19776947.0
+    },
+    "INTC": {
+      "market_cap": 275635893684.91595,
+      "forward_pe": null,
+      "long_name": "Intel Corp",
+      "meta_source": "finnhub",
+      "eod_close": 51.86,
+      "eod_prev_close": 54.65,
+      "eod_date": "2026-12-14",
+      "eod_volume": 88190260.0
+    },
+    "ISRG": {
+      "market_cap": 142245250546.8062,
+      "forward_pe": null,
+      "long_name": "Intuitive Surgical, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 410.35,
+      "eod_prev_close": 402.67,
+      "eod_date": "2026-12-14",
+      "eod_volume": 2337925.0
+    },
+    "JPM": {
+      "market_cap": 780988214026.1667,
+      "forward_pe": null,
+      "long_name": "JPMorgan Chase & Co.",
+      "meta_source": "finnhub",
+      "eod_close": 294.09,
+      "eod_prev_close": 302.9,
+      "eod_date": "2026-12-14",
+      "eod_volume": 14017794.0
+    },
+    "KLAC": {
+      "market_cap": 176290813036.7758,
+      "forward_pe": null,
+      "long_name": "KLA Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 135.3,
+      "eod_prev_close": 142.1,
+      "eod_date": "2026-12-14",
+      "eod_volume": 11736152.0
+    },
+    "LITE": {
+      "market_cap": 52157030940.51746,
+      "forward_pe": null,
+      "long_name": "Lumentum Holdings Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 575.05,
+      "eod_prev_close": 574.78,
+      "eod_date": "2026-12-14",
+      "eod_volume": 4390394.0
+    },
+    "LLY": {
+      "market_cap": 1282564670808.292,
+      "forward_pe": null,
+      "long_name": "Eli Lilly and Company",
+      "meta_source": "finnhub",
+      "eod_close": 1363.35,
+      "eod_prev_close": 1374.86,
+      "eod_date": "2026-12-14",
+      "eod_volume": 3226032.0
+    },
+    "LRCX": {
+      "market_cap": 217967845384.59448,
+      "forward_pe": null,
+      "long_name": "Lam Research Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 174.49,
+      "eod_prev_close": 182.15,
+      "eod_date": "2026-12-14",
+      "eod_volume": 11432870.0
+    },
+    "MA": {
+      "market_cap": 572057815457.5464,
+      "forward_pe": null,
+      "long_name": "Mastercard Incorporated",
+      "meta_source": "finnhub",
+      "eod_close": 656.65,
+      "eod_prev_close": 661.33,
+      "eod_date": "2026-12-14",
+      "eod_volume": 2619180.0
+    },
+    "MBLY": {
+      "market_cap": 4012811116.04662,
+      "forward_pe": null,
+      "long_name": "Mobileye Global Inc",
+      "meta_source": "finnhub",
+      "eod_close": 4.72,
+      "eod_prev_close": 4.605,
+      "eod_date": "2026-12-14",
+      "eod_volume": 13554199.0
+    },
+    "MDB": {
+      "market_cap": 20720590239.33277,
+      "forward_pe": null,
+      "long_name": "MongoDB, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 257.37,
+      "eod_prev_close": 252.28,
+      "eod_date": "2026-12-14",
+      "eod_volume": 2093097.0
+    },
+    "META": {
+      "market_cap": 1684920797997.9604,
+      "forward_pe": null,
+      "long_name": "Meta Platforms, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 659.14,
+      "eod_prev_close": 687.34,
+      "eod_date": "2026-12-14",
+      "eod_volume": 16442061.0
+    },
+    "MRVL": {
+      "market_cap": 129543282166.64352,
+      "forward_pe": null,
+      "long_name": "Marvell Technology, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 147.51,
+      "eod_prev_close": 148.86,
+      "eod_date": "2026-12-14",
+      "eod_volume": 21459629.0
+    },
+    "MSFT": {
+      "market_cap": 3179822196654.67,
+      "forward_pe": null,
+      "long_name": "Microsoft Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 428.19,
+      "eod_prev_close": 439.91,
+      "eod_date": "2026-12-14",
+      "eod_volume": 27168593.0
+    },
+    "MU": {
+      "market_cap": 947443100424.2264,
+      "forward_pe": null,
+      "long_name": "Micron Technology, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 739.65,
+      "eod_prev_close": 756.75,
+      "eod_date": "2026-12-14",
+      "eod_volume": 41791834.0
+    },
+    "NOW": {
+      "market_cap": 80953616909.66452,
+      "forward_pe": null,
+      "long_name": "ServiceNow, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 77.99,
+      "eod_prev_close": 75.55,
+      "eod_date": "2026-12-14",
+      "eod_volume": 22791170.0
+    },
+    "NRG": {
+      "market_cap": 20970626124.96691,
+      "forward_pe": null,
+      "long_name": "NRG Energy Inc",
+      "meta_source": "finnhub",
+      "eod_close": 99.85,
+      "eod_prev_close": 96.77,
+      "eod_date": "2026-12-14",
+      "eod_volume": 4064901.0
+    },
+    "NVDA": {
+      "market_cap": 2966879992789.7363,
+      "forward_pe": null,
+      "long_name": "NVIDIA Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 123.62,
+      "eod_prev_close": 127.53,
+      "eod_date": "2026-12-14",
+      "eod_volume": 212191925.0
+    },
+    "ORCL": {
+      "market_cap": 306639459113.8383,
+      "forward_pe": null,
+      "long_name": "Oracle Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 98.6,
+      "eod_prev_close": 97.18,
+      "eod_date": "2026-12-14",
+      "eod_volume": 69099838.0
+    },
+    "PANW": {
+      "market_cap": 353136726073.0753,
+      "forward_pe": null,
+      "long_name": "Palo Alto Networks, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 430.13,
+      "eod_prev_close": 439.82,
+      "eod_date": "2026-12-14",
+      "eod_volume": 6005013.0
+    },
+    "PLTR": {
+      "market_cap": 423806472572.0549,
+      "forward_pe": null,
+      "long_name": "Palantir Technologies Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 175.89,
+      "eod_prev_close": 179.83,
+      "eod_date": "2026-12-14",
+      "eod_volume": 16917460.0
+    },
+    "QCOM": {
+      "market_cap": 158734507013.33508,
+      "forward_pe": null,
+      "long_name": "QUALCOMM Incorporated",
+      "meta_source": "finnhub",
+      "eod_close": 148.35,
+      "eod_prev_close": 155.65,
+      "eod_date": "2026-12-14",
+      "eod_volume": 8969481.0
+    },
+    "SKHY": {
+      "market_cap": 894158401855469.0,
+      "forward_pe": null,
+      "long_name": "SK Hynix Inc",
+      "meta_source": "finnhub",
+      "eod_close": 124.14,
+      "eod_prev_close": 128.85,
+      "eod_date": "2026-12-14",
+      "eod_volume": 14967909.0
+    },
+    "SMCI": {
+      "market_cap": 13975620470.594545,
+      "forward_pe": null,
+      "long_name": "Super Micro Computer Inc",
+      "meta_source": "finnhub",
+      "eod_close": 21.2,
+      "eod_prev_close": 21.58,
+      "eod_date": "2026-12-14",
+      "eod_volume": 24895890.0
+    },
+    "SNDK": {
+      "market_cap": 98122737777.01746,
+      "forward_pe": null,
+      "long_name": "SanDisk Corporation",
+      "meta_source": "finnhub",
+      "eod_close": 86.2,
+      "eod_prev_close": 85.59,
+      "eod_date": "2026-12-14",
+      "eod_volume": 101373854.0
+    },
+    "SNOW": {
+      "market_cap": 99059228588.16281,
+      "forward_pe": null,
+      "long_name": "Snowflake Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 278.1,
+      "eod_prev_close": 265.0,
+      "eod_date": "2026-12-14",
+      "eod_volume": 8436598.0
+    },
+    "TER": {
+      "market_cap": 34352130428.31442,
+      "forward_pe": null,
+      "long_name": "Teradyne, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 220.03,
+      "eod_prev_close": 225.77,
+      "eod_date": "2026-12-14",
+      "eod_volume": 3092104.0
+    },
+    "TSLA": {
+      "market_cap": 1433151468480.0298,
+      "forward_pe": null,
+      "long_name": "Tesla Inc",
+      "meta_source": "finnhub",
+      "eod_close": 362.57,
+      "eod_prev_close": 349.17,
+      "eod_date": "2026-12-14",
+      "eod_volume": 44112714.0
+    },
+    "TSM": {
+      "market_cap": 54717286523438.0,
+      "forward_pe": null,
+      "long_name": "Taiwan Semiconductor Manufacturing Co Ltd",
+      "meta_source": "finnhub",
+      "eod_close": 323.2,
+      "eod_prev_close": 330.97,
+      "eod_date": "2026-12-14",
+      "eod_volume": 10631947.0
+    },
+    "V": {
+      "market_cap": 768738890000.0,
+      "forward_pe": null,
+      "long_name": "Visa Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 428.69,
+      "eod_prev_close": 429.4,
+      "eod_date": "2026-12-14",
+      "eod_volume": 8198115.0
+    },
+    "VRT": {
+      "market_cap": 89526550000.0,
+      "forward_pe": null,
+      "long_name": "Vertiv Holdings Co",
+      "meta_source": "finnhub",
+      "eod_close": 170.58,
+      "eod_prev_close": 172.29,
+      "eod_date": "2026-12-14",
+      "eod_volume": 4327227.0
+    },
+    "VST": {
+      "market_cap": 46441840000.0,
+      "forward_pe": null,
+      "long_name": "Vistra Corp.",
+      "meta_source": "finnhub",
+      "eod_close": 127.6,
+      "eod_prev_close": 125.45,
+      "eod_date": "2026-12-14",
+      "eod_volume": 3831629.0
+    },
+    "WDC": {
+      "market_cap": 137043489999.99998,
+      "forward_pe": null,
+      "long_name": "Western Digital Corp",
+      "meta_source": "finnhub",
+      "eod_close": 315.35,
+      "eod_prev_close": 303.89,
+      "eod_date": "2026-12-14",
+      "eod_volume": 6916572.0
+    },
+    "ZS": {
+      "market_cap": 38779300000.0,
+      "forward_pe": null,
+      "long_name": "Zscaler, Inc.",
+      "meta_source": "finnhub",
+      "eod_close": 253.71,
+      "eod_prev_close": 257.98,
+      "eod_date": "2026-12-14",
+      "eod_volume": 1593503.0
+    }
+  }
+}

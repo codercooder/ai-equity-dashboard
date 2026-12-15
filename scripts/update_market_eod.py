@@ -268,71 +268,167 @@ def fetch_finnhub_quote(ticker: str, api_key: str) -> dict[str, Any]:
     return {}
 
 
+def fetch_fx_rates_to_usd(currencies: set[str]) -> dict[str, float]:
+    """Return USD-per-currency divisors ({CCY}=X = units of CCY per 1 USD) via Yahoo."""
+    needed = sorted({c.strip().upper() for c in currencies if c and c.strip().upper() != "USD"})
+    if not needed:
+        return {}
+    fx_tickers = [f"{ccy}=X" for ccy in needed]
+    rates: dict[str, float] = {}
+    try:
+        data = yf.download(
+            fx_tickers,
+            period="5d",
+            interval="1d",
+            auto_adjust=False,
+            progress=False,
+            group_by="column",
+            threads=False,
+        )
+        if data is not None and not data.empty:
+            closes = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]].rename(columns={"Close": fx_tickers[0]})
+            if isinstance(closes, pd.Series):
+                closes = closes.to_frame(name=fx_tickers[0])
+            for ccy in needed:
+                sym = f"{ccy}=X"
+                if sym in closes.columns:
+                    s = pd.to_numeric(closes[sym], errors="coerce").dropna()
+                    if not s.empty and float(s.iloc[-1]) > 0:
+                        rates[ccy] = float(s.iloc[-1])
+    except Exception as exc:
+        print(f"WARN FX lookup failed for {needed}: {exc}")
+    return rates
+
+
+def _finnhub_get_json(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{FINNHUB_BASE}{path}", params=params, timeout=10)
+            if r.status_code == 429:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            if r.ok:
+                payload = r.json()
+                return payload if isinstance(payload, dict) else {}
+            return {}
+        except Exception:
+            if attempt < 2:
+                time.sleep(0.5)
+    return {}
+
+
+def fetch_finnhub_profiles(tickers: list[str], api_key: str) -> dict[str, dict[str, Any]]:
+    """Fetch Finnhub /stock/profile2 for all tickers and convert non-USD market caps to USD."""
+    raw_profiles: dict[str, dict[str, Any]] = {}
+    non_usd_ccys: set[str] = set()
+    for t in tickers:
+        prof = _finnhub_get_json("/stock/profile2", {"symbol": t, "token": api_key})
+        if prof:
+            raw_profiles[t] = prof
+            ccy = str(prof.get("currency") or "USD").strip().upper()
+            if ccy and ccy != "USD":
+                non_usd_ccys.add(ccy)
+        time.sleep(0.08)
+
+    fx_rates = fetch_fx_rates_to_usd(non_usd_ccys)
+    if non_usd_ccys:
+        print(f"Finnhub non-USD profile currencies detected: {sorted(non_usd_ccys)}, FX rates (CCY/USD): {fx_rates}")
+
+    out: dict[str, dict[str, Any]] = {}
+    for t, prof in raw_profiles.items():
+        ccy = str(prof.get("currency") or "USD").strip().upper() or "USD"
+        mc_m = _finite(prof.get("marketCapitalization"))
+        usd_mcap = None
+        if mc_m is not None and mc_m > 0:
+            if ccy == "USD":
+                usd_mcap = mc_m * 1e6
+            elif ccy in fx_rates and fx_rates[ccy] > 0:
+                usd_mcap = (mc_m * 1e6) / fx_rates[ccy]
+        out[t] = {
+            "market_cap_usd": usd_mcap,
+            "profile_currency": ccy,
+            "name": str(prof["name"]).strip() if prof.get("name") else None,
+        }
+    return out
+
+
 def fetch_ticker_fundamentals(
     ticker: str,
     *,
     finnhub_key: str | None,
+    finnhub_profile: dict[str, Any] | None,
     prev_meta: dict[str, Any],
 ) -> tuple[str, dict[str, Any]]:
-    """Fetch market cap, forward P/E, and display name with fallback to prior meta."""
+    """Fetch USD market cap, forward P/E, and display name with fallback to prior USD meta."""
     mcap = None
     fwd_pe = None
     name = None
+    profile_ccy = "USD"
     source_parts: list[str] = []
 
-    if finnhub_key:
-        try:
-            r = requests.get(
-                f"{FINNHUB_BASE}/stock/profile2",
-                params={"symbol": ticker, "token": finnhub_key},
-                timeout=10,
-            )
-            if r.ok:
-                prof = r.json() or {}
-                mc_m = _finite(prof.get("marketCapitalization"))
-                if mc_m is not None and mc_m > 0:
-                    mcap = mc_m * 1e6
-                    source_parts.append("finnhub")
-                if prof.get("name"):
-                    name = str(prof["name"])
-        except Exception:
-            pass
+    if finnhub_profile:
+        profile_ccy = finnhub_profile.get("profile_currency") or "USD"
+        if finnhub_profile.get("market_cap_usd") is not None:
+            mcap = float(finnhub_profile["market_cap_usd"])
+            source_parts.append("finnhub" if profile_ccy == "USD" else f"finnhub_fx_{profile_ccy}")
+        if finnhub_profile.get("name"):
+            name = finnhub_profile["name"]
 
-    # Yahoo fills forwardPE (not on Finnhub free) and acts as fallback for marketCap/name.
-    for attempt in range(2):
-        try:
-            obj = yf.Ticker(ticker)
-            if mcap is None:
-                try:
-                    fi = obj.fast_info
-                    raw_mc = fi.get("market_cap") if hasattr(fi, "get") else getattr(fi, "market_cap", None)
-                    mc = _finite(raw_mc)
-                    if mc is not None and mc > 0:
-                        mcap = mc
-                        source_parts.append("yahoo")
-                except Exception:
-                    pass
-            info = obj.info or {}
-            if mcap is None:
-                mc = _finite(info.get("marketCap"))
-                if mc is not None and mc > 0:
-                    mcap = mc
-                    source_parts.append("yahoo")
-            fpe = _finite(info.get("forwardPE"))
-            if fpe is not None and fpe > 0:
-                fwd_pe = fpe
-                if "yahoo" not in source_parts:
-                    source_parts.append("yahoo")
-            if not name:
-                name = info.get("longName") or info.get("shortName")
-            break
-        except Exception:
-            if attempt == 0:
-                time.sleep(0.6)
+    # Check Finnhub /stock/metric for forwardPE when available on free tier.
+    if finnhub_key:
+        metric_payload = _finnhub_get_json("/stock/metric", {"symbol": ticker, "metric": "all", "token": finnhub_key})
+        metric = metric_payload.get("metric") if isinstance(metric_payload, dict) else None
+        if isinstance(metric, dict):
+            fpe_fh = _finite(metric.get("forwardPE"))
+            if fpe_fh is not None and 0 < fpe_fh < 2000:
+                fwd_pe = fpe_fh
+                if "finnhub" not in source_parts:
+                    source_parts.append("finnhub")
+
+    # Yahoo fills forwardPE (when Finnhub doesn't have it) and acts as fallback for USD marketCap/name.
+    if mcap is None or fwd_pe is None or not name:
+        for attempt in range(2):
+            try:
+                obj = yf.Ticker(ticker)
+                if mcap is None:
+                    try:
+                        fi = obj.fast_info
+                        raw_mc = fi.get("market_cap") if hasattr(fi, "get") else getattr(fi, "market_cap", None)
+                        fi_ccy = str((fi.get("currency") if hasattr(fi, "get") else getattr(fi, "currency", None)) or "USD").upper()
+                        mc = _finite(raw_mc)
+                        if mc is not None and mc > 0 and fi_ccy == "USD":
+                            mcap = mc
+                            source_parts.append("yahoo")
+                    except Exception:
+                        pass
+                if fwd_pe is None or mcap is None or not name:
+                    info = obj.info or {}
+                    if mcap is None:
+                        info_ccy = str(info.get("currency") or "USD").upper()
+                        mc = _finite(info.get("marketCap"))
+                        if mc is not None and mc > 0 and info_ccy == "USD":
+                            mcap = mc
+                            source_parts.append("yahoo")
+                    if fwd_pe is None:
+                        fpe = _finite(info.get("forwardPE"))
+                        if fpe is not None and 0 < fpe < 2000:
+                            fwd_pe = fpe
+                            if "yahoo" not in source_parts:
+                                source_parts.append("yahoo")
+                    if not name:
+                        name = info.get("longName") or info.get("shortName")
+                break
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.6)
 
     prior = prev_meta.get(ticker, {}) if isinstance(prev_meta, dict) else {}
+    # Only reuse prior market_cap if it was explicitly verified as USD.
+    prior_usd_mcap = prior.get("market_cap") if prior.get("market_cap_currency") == "USD" else None
     return ticker, {
-        "market_cap": mcap if mcap is not None else prior.get("market_cap"),
+        "market_cap": mcap if mcap is not None else prior_usd_mcap,
+        "market_cap_currency": "USD",
+        "profile_currency": profile_ccy,
         "forward_pe": fwd_pe if fwd_pe is not None else prior.get("forward_pe"),
         "long_name": name or prior.get("long_name") or NAME_MAP.get(ticker, ticker),
         "meta_source": "+".join(dict.fromkeys(source_parts)) or prior.get("meta_source") or "fallback",
@@ -453,18 +549,25 @@ def main() -> int:
     new_reg = alpaca_reg.combine_first(yahoo_reg) if not alpaca_reg.empty else yahoo_reg
     new_vol = alpaca_vol.combine_first(yahoo_vol) if not alpaca_vol.empty else yahoo_vol
 
-    # Optional Finnhub quote cross-check / top-up if Alpaca & Yahoo lag on latest date.
+    # Optional Finnhub quote top-up ONLY for tickers missing or lagging behind
+    # the latest completed session (saves 55+ Finnhub calls when Alpaca succeeded).
     fh_key = _finnhub_key()
     if fh_key and not new_reg.empty:
-        print("Cross-checking latest closes via Finnhub...")
-        for t in ALL_TICKERS:
-            q = fetch_finnhub_quote(t, fh_key)
-            if q.get("date") and q.get("close"):
-                dt = pd.Timestamp(q["date"])
-                if t not in new_reg.columns or new_reg[t].dropna().empty or dt > new_reg[t].dropna().index.max():
-                    new_reg.loc[dt, t] = q["close"]
-                    new_adj.loc[dt, t] = q["close"]
-            time.sleep(0.05)
+        max_dt = new_reg.index.max()
+        lagging = [
+            t for t in ALL_TICKERS
+            if t not in new_reg.columns or new_reg[t].dropna().empty or new_reg[t].dropna().index.max() < max_dt
+        ]
+        if lagging:
+            print(f"Topping up {len(lagging)} lagged tickers via Finnhub quote...")
+            for t in lagging:
+                q = fetch_finnhub_quote(t, fh_key)
+                if q.get("date") and q.get("close"):
+                    dt = pd.Timestamp(q["date"])
+                    if t not in new_reg.columns or new_reg[t].dropna().empty or dt > new_reg[t].dropna().index.max():
+                        new_reg.loc[dt, t] = q["close"]
+                        new_adj.loc[dt, t] = q["close"]
+                time.sleep(0.1)
 
     final_adj = _merge_frames(old_adj, new_adj)
     final_reg = _merge_frames(old_reg, new_reg)
@@ -477,12 +580,27 @@ def main() -> int:
     if final_adj.empty or final_reg.empty:
         raise RuntimeError("No usable stock EOD price data retrieved; refusing to overwrite store.")
 
-    # Fetch market caps & forward P/E concurrently with gentle concurrency (max 4 workers).
+    # Batch-fetch Finnhub profiles first so all non-USD currencies (e.g. TWD, KRW)
+    # are converted to USD using one Yahoo FX call.
+    finnhub_profiles = fetch_finnhub_profiles(ALL_TICKERS, fh_key) if fh_key else {}
+
+    # Pre-warm Yahoo's cookie/crumb once on the main thread before spawning workers.
+    try:
+        _ = yf.Ticker("AAPL").info
+    except Exception:
+        pass
+
     prev_tickers_meta = old_meta.get("tickers", {}) if isinstance(old_meta, dict) else {}
     tickers_meta: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
-            pool.submit(fetch_ticker_fundamentals, t, finnhub_key=fh_key, prev_meta=prev_tickers_meta): t
+            pool.submit(
+                fetch_ticker_fundamentals,
+                t,
+                finnhub_key=fh_key,
+                finnhub_profile=finnhub_profiles.get(t),
+                prev_meta=prev_tickers_meta,
+            ): t
             for t in ALL_TICKERS
         }
         for fut in as_completed(futures):

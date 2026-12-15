@@ -17,12 +17,20 @@ from sector_fundamentals_view import render_sector_fundamentals
 from data_layer import (
     INDEX_BASE_DATE,
     INDEX_BASE_VALUE,
+    alpaca_enabled,
+    alpaca_snapshots,
     avg_3m_volume,
     build_sector_index,
+    clear_all_market_caches,
+    clear_single_stock_caches,
     download_history,
     download_regular_closes,
     download_volume_history,
+    eod_store_status,
+    finnhub_enabled,
+    finnhub_quotes,
     fundamentals_for,
+    latest_close_with_date,
     latest_regular_close,
     market_caps,
     market_state,
@@ -144,15 +152,124 @@ def style_numeric_table(
 # Market state / API state
 # -----------------------------------------------------------------------------
 state = market_state()
+alpaca_ok = alpaca_enabled()
+finnhub_ok = finnhub_enabled()
 td_enabled = twelve_data_enabled()
+any_live_stock_provider = alpaca_ok or finnhub_ok or td_enabled
+eod_status = eod_store_status()
 status_color = "🟢" if state.is_open else "⚪"
+
+LIVE_QUOTE_TTL_SECONDS = 15 * 60
+_now_ts = datetime.now().timestamp()
 
 if "live_quotes_all" not in st.session_state:
     st.session_state.live_quotes_all = {}
+if "live_quotes_updated_ts" not in st.session_state:
+    st.session_state.live_quotes_updated_ts = 0.0
 if "live_benchmark_quotes" not in st.session_state:
     st.session_state.live_benchmark_quotes = {}
+if "live_benchmark_updated_ts" not in st.session_state:
+    st.session_state.live_benchmark_updated_ts = 0.0
 if "live_updated_at_global" not in st.session_state:
     st.session_state.live_updated_at_global = None
+
+# Expire manually fetched intraday quotes after 15 minutes so stale session
+# snapshots never override fresher market/closing prices.
+if (
+    st.session_state.live_quotes_all
+    and (_now_ts - float(st.session_state.live_quotes_updated_ts or 0.0)) > LIVE_QUOTE_TTL_SECONDS
+):
+    st.session_state.live_quotes_all = {}
+    st.session_state.live_quotes_updated_ts = 0.0
+
+if (
+    st.session_state.live_benchmark_quotes
+    and (_now_ts - float(st.session_state.live_benchmark_updated_ts or 0.0)) > LIVE_QUOTE_TTL_SECONDS
+):
+    st.session_state.live_benchmark_quotes = {}
+    st.session_state.live_benchmark_updated_ts = 0.0
+
+
+def fetch_live_stock_quotes(tickers: tuple[str, ...]) -> tuple[dict[str, dict], list[str]]:
+    """Fetch live US stock quotes in priority order: Alpaca -> Finnhub -> Twelve Data."""
+    merged: dict[str, dict] = {}
+    providers_used: list[str] = []
+    remaining = tuple(dict.fromkeys(tickers))
+
+    if alpaca_ok and remaining:
+        alp = alpaca_snapshots(remaining)
+        if alp:
+            merged.update(alp)
+            providers_used.append("Alpaca")
+            remaining = tuple(t for t in remaining if t not in merged)
+
+    if finnhub_ok and remaining:
+        fh = finnhub_quotes(remaining)
+        if fh:
+            merged.update(fh)
+            providers_used.append("Finnhub")
+            remaining = tuple(t for t in remaining if t not in merged)
+
+    if td_enabled and remaining:
+        td = twelve_data_quotes(remaining)
+        if td:
+            for sym, item in td.items():
+                if isinstance(item, dict):
+                    merged[sym] = {**item, "source": "Twelve Data"}
+            providers_used.append("Twelve Data")
+
+    return merged, providers_used
+
+
+def pick_freshest_closed_pair(
+    candidates: list[tuple[float | None, float | None, pd.Timestamp | None, str, int]],
+) -> tuple[float | None, float | None, pd.Timestamp | None, str]:
+    """Select the newest-dated matched (close, prev_close) pair across sources.
+
+    Each candidate is ``(close, prev_close, close_date, source_label, priority)``
+    where a lower ``priority`` wins ties on the exact same trading date.
+    """
+    valid_pairs: list[tuple[pd.Timestamp, int, float, float, pd.Timestamp | None, str]] = []
+    valid_singles: list[tuple[pd.Timestamp, int, float, pd.Timestamp | None, str]] = []
+    epoch = pd.Timestamp("1900-01-01")
+
+    for close_val, prev_val, close_dt, label, prio in candidates:
+        try:
+            c = float(close_val) if close_val is not None else None
+        except Exception:
+            c = None
+        if c is None or not np.isfinite(c) or c <= 0:
+            continue
+
+        norm_dt = (
+            pd.Timestamp(close_dt).tz_localize(None).normalize()
+            if close_dt is not None and pd.notna(close_dt)
+            else None
+        )
+        sort_dt = norm_dt if norm_dt is not None else epoch
+
+        try:
+            p = float(prev_val) if prev_val is not None else None
+        except Exception:
+            p = None
+
+        if p is not None and np.isfinite(p) and p > 0:
+            valid_pairs.append((sort_dt, prio, c, p, norm_dt, label))
+        else:
+            valid_singles.append((sort_dt, prio, c, norm_dt, label))
+
+    if valid_pairs:
+        valid_pairs.sort(key=lambda x: (-x[0].value, x[1]))
+        _, _, c, p, dt, label = valid_pairs[0]
+        return c, p, dt, label
+
+    if valid_singles:
+        valid_singles.sort(key=lambda x: (-x[0].value, x[1]))
+        _, _, c, dt, label = valid_singles[0]
+        return c, None, dt, label
+
+    return None, None, None, "Close"
+
 
 MARKET_OVERVIEW = {
     "道琼斯工业指数": {"yahoo": "^DJI", "twelve": "DJI", "live_mode": "us"},
@@ -185,6 +302,21 @@ def market_live_allowed(mode: str) -> bool:
 # -----------------------------------------------------------------------------
 # Page header + lazy top-level navigation (avoids running hidden pages on rerun)
 # -----------------------------------------------------------------------------
+active_providers = []
+if alpaca_ok:
+    active_providers.append("Alpaca")
+if finnhub_ok:
+    active_providers.append("Finnhub")
+if td_enabled:
+    active_providers.append("Twelve Data")
+active_providers.append("Yahoo")
+
+eod_line = (
+    f"EOD 快照：{eod_status['stocks_as_of']}（{eod_status['price_source']}）"
+    if eod_status.get("stocks_as_of")
+    else "EOD 快照：待首次同步（当前实时回退）"
+)
+
 page_l, page_r = st.columns([3, 2])
 with page_l:
     st.title("AI Equity Dashboard")
@@ -193,7 +325,9 @@ with page_r:
     st.markdown(
         f"**{status_color} Market Status: {state.label}**  \n"
         f"ET {state.now_et.strftime('%Y-%m-%d %H:%M:%S')}  \n"
-        f"Twelve Data: {'Ready' if td_enabled else 'Not configured'}"
+        f"Sources: {' · '.join(active_providers)}  \n"
+        f"<span class='small-note'>{eod_line}</span>",
+        unsafe_allow_html=True,
     )
 
 active_page = st.radio(
@@ -221,45 +355,45 @@ if active_page == "Dashboard":
             f"刷新市场概览 ({len(live_benchmark_symbols)})" if td_enabled and live_benchmark_symbols else "刷新市场行情",
             type="primary",
             use_container_width=True,
-            help="仅刷新当前处于交易状态的市场概览标的；未配置 Twelve Data 时刷新 Yahoo 收盘/延迟缓存。",
+            help="仅刷新当前处于交易状态的市场概览标的；未配置 Twelve Data 时刷新 Yahoo 缓存。",
         )
     with btn_c2:
         refresh_sector = st.button(
             f"刷新当前板块 ({len(current_sector_tickers)})",
             disabled=(not state.is_open),
             use_container_width=True,
-            help="美股盘中仅刷新三级当前选中的单个板块成分股（2-6只），省 Twelve Data 额度且不易触发限流。",
+            help="美股盘中刷新三级当前选中的板块成分股（2-6只），优先走 Alpaca/Finnhub/Twelve Data。",
         )
     with btn_c3:
         refresh_all_or_close = st.button(
             f"刷新全部AI股 ({len(ALL_TICKERS)})" if state.is_open else "刷新收盘缓存",
-            disabled=(state.is_open and not td_enabled),
+            disabled=(state.is_open and not any_live_stock_provider),
             use_container_width=True,
             help=(
-                "美股盘中批量刷新全部56只AI股票（消耗56 credits，建议付费套餐按需使用）。"
+                "美股盘中批量刷新全部56只AI股票（Alpaca 仅需2次批量请求；否则回退 Finnhub / Twelve Data）。"
                 if state.is_open
-                else "收盘后强制清除 Yahoo 最新收盘缓存并重新拉取（不消耗 Twelve Data 额度）。"
+                else "收盘后强制清除全部行情、收盘价、市值、估值与个股图表缓存并重新拉取最新数据。"
             ),
         )
     with note_c:
         last_refresh = st.session_state.live_updated_at_global
         if last_refresh:
             st.caption(
-                f"最近手动刷新：{last_refresh} ET。默认首屏走缓存，盘中按需点选刷新以节省 API 额度。"
+                f"最近手动刷新：{last_refresh} ET（盘中手动快照 15 分钟自动过期，避免陈旧价格覆盖最新行情）。"
             )
-        elif not td_enabled:
-            st.caption("Twelve Data API key 未配置；默认展示收盘/Yahoo 缓存，可点按钮手动刷新缓存。")
+        elif not any_live_stock_provider:
+            st.caption("当前使用 EOD 离线快照 + Yahoo 回退；配置免费 Alpaca / Finnhub Key 后可获得更稳的收盘与盘中刷新。")
         else:
             st.caption(
-                "默认首屏零实时额度消耗：优先按需点「刷新市场概览」或「刷新当前板块」（2-6只），避免一次性打满限流。"
+                "默认首屏零盘中额度消耗：优先读 EOD 收盘快照，盘中按需点「刷新当前板块」或「刷新全部AI股」。"
             )
 
     if refresh_market:
-        try:
-            twelve_data_quotes.clear()
-            yahoo_latest.clear()
-        except Exception:
-            pass
+        for fn in (twelve_data_quotes, alpaca_snapshots, finnhub_quotes, yahoo_latest):
+            try:
+                fn.clear()
+            except Exception:
+                pass
         if td_enabled and live_benchmark_symbols:
             with st.spinner(f"正在刷新 {len(live_benchmark_symbols)} 个开市市场标的…"):
                 benchmark_live = twelve_data_quotes(live_benchmark_symbols)
@@ -268,61 +402,73 @@ if active_page == "Dashboard":
                     **st.session_state.live_benchmark_quotes,
                     **benchmark_live,
                 }
+                st.session_state.live_benchmark_updated_ts = datetime.now().timestamp()
                 st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
                 st.success(f"市场概览实时刷新完成：{len(benchmark_live)} / {len(live_benchmark_symbols)}。")
             else:
+                st.session_state.live_benchmark_quotes = {}
+                st.session_state.live_benchmark_updated_ts = 0.0
                 st.warning("Twelve Data 未返回有效市场实时行情，已刷新 Yahoo 缓存回退展示。")
         else:
+            st.session_state.live_benchmark_quotes = {}
+            st.session_state.live_benchmark_updated_ts = 0.0
             st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-            st.info("已刷新市场概览 Yahoo 行情缓存（未消耗 Twelve Data 额度）。")
+            st.info("已刷新市场概览行情缓存。")
 
     if refresh_sector and state.is_open:
-        try:
-            twelve_data_quotes.clear()
-            yahoo_latest.clear()
-        except Exception:
-            pass
-        if td_enabled:
+        for fn in (alpaca_snapshots, finnhub_quotes, twelve_data_quotes, yahoo_latest):
+            try:
+                fn.clear()
+            except Exception:
+                pass
+        if any_live_stock_provider:
             with st.spinner(f"正在刷新当前板块 {current_sector_key}（{len(current_sector_tickers)} 只）…"):
-                sector_live = twelve_data_quotes(current_sector_tickers)
+                sector_live, used = fetch_live_stock_quotes(current_sector_tickers)
             if sector_live:
                 st.session_state.live_quotes_all = {
                     **st.session_state.live_quotes_all,
                     **sector_live,
                 }
+                st.session_state.live_quotes_updated_ts = datetime.now().timestamp()
                 st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-                st.success(f"当前板块实时刷新完成：{len(sector_live)} / {len(current_sector_tickers)}。")
+                st.success(
+                    f"当前板块实时刷新完成：{len(sector_live)} / {len(current_sector_tickers)}（来源：{' + '.join(used)}）。"
+                )
             else:
-                st.warning("Twelve Data 未返回当前板块行情，已刷新 Yahoo 盘中缓存。")
+                st.warning("实时接口未返回当前板块行情，已刷新 Yahoo 盘中缓存。")
         else:
             st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
             st.info(f"已刷新 {current_sector_key} 的 Yahoo 缓存。")
 
     if refresh_all_or_close:
-        if state.is_open and td_enabled:
-            try:
-                twelve_data_quotes.clear()
-            except Exception:
-                pass
+        if state.is_open and any_live_stock_provider:
+            for fn in (alpaca_snapshots, finnhub_quotes, twelve_data_quotes):
+                try:
+                    fn.clear()
+                except Exception:
+                    pass
             with st.spinner(f"正在批量刷新全部 {len(ALL_TICKERS)} 只 AI 股票…"):
-                stock_quotes = twelve_data_quotes(tuple(ALL_TICKERS))
+                stock_quotes, used = fetch_live_stock_quotes(tuple(ALL_TICKERS))
             if stock_quotes:
                 st.session_state.live_quotes_all = {
                     **st.session_state.live_quotes_all,
                     **stock_quotes,
                 }
+                st.session_state.live_quotes_updated_ts = datetime.now().timestamp()
                 st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-                st.success(f"全板块 AI 股票实时刷新完成：{len(stock_quotes)} / {len(ALL_TICKERS)}。")
+                st.success(
+                    f"全板块 AI 股票实时刷新完成：{len(stock_quotes)} / {len(ALL_TICKERS)}（来源：{' + '.join(used)}）。"
+                )
             else:
-                st.warning("Twelve Data 批量刷新未返回有效数据（可能触发频率限制），建议改用「刷新当前板块」。")
+                st.warning("批量刷新未返回有效数据，建议稍后重试或改用「刷新当前板块」。")
         else:
-            try:
-                download_regular_closes.clear()
-                yahoo_latest.clear()
-            except Exception:
-                pass
+            clear_all_market_caches()
+            st.session_state.live_quotes_all = {}
+            st.session_state.live_quotes_updated_ts = 0.0
+            st.session_state.live_benchmark_quotes = {}
+            st.session_state.live_benchmark_updated_ts = 0.0
             st.session_state.live_updated_at_global = datetime.now(state.now_et.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-            st.info("已刷新收盘行情缓存（未消耗 Twelve Data 额度）。")
+            st.success("已彻底清空行情、收盘价、市值、估值与四级个股图表缓存，正在重新加载最新数据。")
 
     live_quotes_all = st.session_state.live_quotes_all if state.is_open else {}
     live_benchmark_quotes = st.session_state.live_benchmark_quotes
@@ -334,9 +480,14 @@ if active_page == "Dashboard":
     with st.spinner("加载历史行情与市值数据…"):
         prices = download_history(tuple(ALL_TICKERS), period="10y")
         caps = market_caps(tuple(ALL_TICKERS))
-        # After the US close, fetch a short regular-close snapshot so the heatmap,
-        # sector table, and individual stock table all share the exact same
-        # completed-session close/previous-close pair.
+        # After the US close, build one unified regular-close snapshot shared by
+        # the heatmap, sector table, and individual stock table. When Alpaca is
+        # configured, top up with its batch snapshot so stale Yahoo closes never win.
+        closed_alpaca_snaps = (
+            alpaca_snapshots(tuple(ALL_TICKERS))
+            if (not state.is_open and alpaca_ok)
+            else {}
+        )
         regular_closes = (
             download_regular_closes(tuple(ALL_TICKERS), period="5d")
             if not state.is_open
@@ -393,38 +544,53 @@ if active_page == "Dashboard":
     def closed_sector_daily_snapshot(
         tickers: list[str],
         closes: pd.DataFrame,
+        snapshots: dict[str, dict] | None = None,
     ) -> tuple[float | None, pd.Timestamp | None]:
-        """Cap-weighted regular-session close/previous-close move after market close."""
-        if closes.empty:
-            return None, None
+        """Cap-weighted regular-session close/previous-close move after market close.
 
-        available = [ticker for ticker in tickers if ticker in closes.columns]
-        if not available:
-            return None, None
-
-        valid_rows = closes[available].dropna(how="all")
-        if valid_rows.empty:
-            return None, None
-        asof = pd.Timestamp(valid_rows.index[-1]).tz_localize(None)
-
-        numerator = 0.0
-        denominator = 0.0
-        for ticker in available:
+        Uses the freshest trading date available across Alpaca snapshots,
+        ``regular_closes``, and ``prices`` so stale cached rows never suppress a
+        fresher completed session.
+        """
+        snapshots = snapshots or {}
+        per_ticker: list[tuple[str, float, float, pd.Timestamp]] = []
+        for ticker in tickers:
             cap = caps.get(ticker)
             if not cap:
                 continue
-            series = pd.to_numeric(closes[ticker], errors="coerce").dropna()
-            if len(series) < 2:
+            candidates = []
+            snap = snapshots.get(ticker)
+            if isinstance(snap, dict):
+                candidates.append(
+                    (
+                        snap.get("regular_close"),
+                        snap.get("regular_prev_close"),
+                        snap.get("regular_close_date"),
+                        snap.get("source") or "Alpaca",
+                        0,
+                    )
+                )
+            reg_c, reg_p, reg_dt = latest_close_with_date(closes, ticker)
+            candidates.append((reg_c, reg_p, reg_dt, "Regular", 1))
+            hist_c, hist_p, hist_dt = latest_close_with_date(prices, ticker)
+            candidates.append((hist_c, hist_p, hist_dt, "History", 2))
+
+            c_val, p_val, dt_val, _ = pick_freshest_closed_pair(candidates)
+            if c_val is not None and p_val not in (None, 0) and dt_val is not None:
+                per_ticker.append((ticker, c_val, p_val, dt_val))
+
+        if not per_ticker:
+            return None, None
+
+        asof = max(dt for _, _, _, dt in per_ticker)
+        numerator = 0.0
+        denominator = 0.0
+        for ticker, c_val, p_val, dt_val in per_ticker:
+            if dt_val != asof:
                 continue
-            last_date = pd.Timestamp(series.index[-1]).tz_localize(None)
-            if last_date != asof:
-                continue
-            latest_close = float(series.iloc[-1])
-            previous_close = float(series.iloc[-2])
-            if previous_close == 0:
-                continue
-            numerator += float(cap) * (latest_close / previous_close - 1.0)
-            denominator += float(cap)
+            cap = float(caps[ticker])
+            numerator += cap * (c_val / p_val - 1.0)
+            denominator += cap
 
         if denominator <= 0:
             return None, asof
@@ -461,6 +627,7 @@ if active_page == "Dashboard":
         benchmark_quotes = yahoo_latest(benchmark_yahoo_tickers)
 
     market_rows: list[dict] = []
+    us_benchmark_dates: list[pd.Timestamp] = []
     for label, ids in MARKET_OVERVIEW.items():
         yt = ids.get("yahoo")
         td_symbol = ids.get("twelve")
@@ -472,8 +639,7 @@ if active_page == "Dashboard":
         else:
             hist = pd.Series(dtype=float)
 
-        hist_last = float(hist.iloc[-1]) if not hist.empty else None
-        hist_prev = float(hist.iloc[-2]) if len(hist) >= 2 else None
+        hist_last, hist_prev, hist_dt = latest_close_with_date(benchmark_prices, yt) if yt else (None, None, None)
         hist_live_prior = prior_close_for_live(benchmark_prices, yt) if yt else None
         yq = benchmark_quotes.get(yt, {}) if yt else {}
 
@@ -483,16 +649,22 @@ if active_page == "Dashboard":
             level, prev_close, _ = latest_from_td(td_item)
             level = level or yq.get("price") or hist_last
             prev_close = prev_close or yq.get("previous_close") or hist_live_prior or hist_prev
+            if live_mode == "us":
+                us_benchmark_dates.append(pd.Timestamp(state.now_et.date()))
         elif use_live:
             level = yq.get("price") or hist_last
             prev_close = yq.get("previous_close") or hist_live_prior or hist_prev
+            if live_mode == "us" and yq.get("regular_close_date") is not None:
+                us_benchmark_dates.append(pd.Timestamp(yq.get("regular_close_date")).tz_localize(None))
         else:
-            if yq.get("regular_close") is not None and yq.get("regular_prev_close") is not None:
-                level = yq.get("regular_close")
-                prev_close = yq.get("regular_prev_close")
-            else:
-                level = hist_last
-                prev_close = hist_prev
+            level, prev_close, close_dt, _ = pick_freshest_closed_pair(
+                [
+                    (yq.get("regular_close"), yq.get("regular_prev_close"), yq.get("regular_close_date"), "Yahoo", 0),
+                    (hist_last, hist_prev, hist_dt, "EOD", 1),
+                ]
+            )
+            if live_mode == "us" and close_dt is not None:
+                us_benchmark_dates.append(close_dt)
 
         daily = (float(level) / float(prev_close) - 1.0) if level is not None and prev_close not in (None, 0) else None
         market_rows.append(
@@ -508,6 +680,12 @@ if active_page == "Dashboard":
                 "3Y": return_since(hist, float(level), years=3) if level is not None and not hist.empty else None,
                 "5Y": return_since(hist, float(level), years=5) if level is not None and not hist.empty else None,
             }
+        )
+
+    if us_benchmark_dates:
+        bench_asof_str = max(us_benchmark_dates).strftime("%Y-%m-%d")
+        st.caption(
+            f"美股基准数据截至：**{bench_asof_str}**（{'盘中实时/延迟行情' if state.is_open else '收盘 regular close'}；加密货币/商品/美元按当前交易时段更新）。"
         )
 
     market_df = pd.DataFrame(market_rows)
@@ -537,6 +715,7 @@ if active_page == "Dashboard":
 
     sector_rows: list[dict] = []
     sector_series: dict[str, pd.Series] = {}
+    sector_asof_dates: list[pd.Timestamp] = []
     for sector, members in SECTORS.items():
         tickers = [ticker for ticker, _ in members]
         idx = build_sector_index(
@@ -564,8 +743,13 @@ if active_page == "Dashboard":
                     idx_view = idx.copy()
                     idx_view.loc[today_ts] = latest
                     idx_view = idx_view.sort_index()
-        elif not regular_closes.empty:
-            close_daily, close_date = closed_sector_daily_snapshot(tickers, regular_closes)
+                    sector_asof_dates.append(today_ts)
+        elif not state.is_open:
+            close_daily, close_date = closed_sector_daily_snapshot(
+                tickers, regular_closes, closed_alpaca_snaps
+            )
+            if close_date is not None:
+                sector_asof_dates.append(close_date)
             if close_daily is not None:
                 daily = close_daily
                 if not idx.empty and close_date is not None:
@@ -577,6 +761,9 @@ if active_page == "Dashboard":
                         idx_view = idx_view.sort_index()
                     else:
                         latest = float(idx.iloc[-1])
+
+        if not idx_view.empty:
+            sector_asof_dates.append(pd.Timestamp(idx_view.index[-1]).tz_localize(None))
 
         sector_series[sector] = idx_view
         total_cap = sum(caps.get(ticker, 0.0) for ticker in tickers)
@@ -595,6 +782,15 @@ if active_page == "Dashboard":
                 "总市值": total_cap,
             }
         )
+
+    if sector_asof_dates:
+        sec_asof_str = max(sector_asof_dates).strftime("%Y-%m-%d")
+        sec_mode_note = (
+            "美股盘中手动实时快照"
+            if (state.is_open and live_quotes_all)
+            else ("收盘 regular close（已自动取最新交易日）" if not state.is_open else "盘中默认收盘基线（可点上方刷新当前板块）")
+        )
+        st.caption(f"AI 板块收盘数据截至：**{sec_asof_str}** · 口径：{sec_mode_note}")
 
     sector_df = pd.DataFrame(sector_rows)
     sector_formatters = {
@@ -693,8 +889,8 @@ if active_page == "Dashboard":
         st.plotly_chart(heatmap_fig, use_container_width=True, config={"displaylogo": False})
         if heatmap_period == "当日":
             st.caption(
-                "当日口径：美股盘中使用 Twelve Data；美股收盘后使用最新 regular-session close / previous close，"
-                "因此可显示刚结束交易日的收盘涨跌，不使用盘后价格。"
+                "当日口径：美股盘中按需走 Alpaca / Finnhub / Twelve Data；美股收盘后按最新交易日选取同源 "
+                "regular-session close / previous close，不使用盘后价格。"
             )
         else:
             st.caption(
@@ -842,39 +1038,89 @@ if active_page == "Dashboard":
     volumes = download_volume_history(tuple(selected_tickers), period="6mo")
     fundamentals = fundamentals_for(tuple(selected_tickers))
     yahoo_q = yahoo_latest(tuple(selected_tickers))
+    sector_finnhub_q = finnhub_quotes(tuple(selected_tickers)) if (not state.is_open and finnhub_ok) else {}
     sector_cap = sum(caps.get(ticker, 0.0) for ticker in selected_tickers if caps.get(ticker, 0.0) > 0)
 
     rows: list[dict] = []
+    sector_stock_dates: list[pd.Timestamp] = []
     for ticker, configured_name in selected_members:
-        hist_last, hist_prev = latest_regular_close(prices, ticker)
+        hist_last, hist_prev, hist_dt = latest_close_with_date(prices, ticker)
         hist_live_prior = prior_close_for_live(prices, ticker)
-        reg_last, reg_prev = latest_regular_close(regular_closes, ticker) if not regular_closes.empty else (None, None)
+        reg_last, reg_prev, reg_dt = (
+            latest_close_with_date(regular_closes, ticker)
+            if not regular_closes.empty
+            else (None, None, None)
+        )
         yq = yahoo_q.get(ticker, {})
+        alp = closed_alpaca_snaps.get(ticker, {}) if not state.is_open else {}
+        fh = sector_finnhub_q.get(ticker, {}) if not state.is_open else {}
         td = live_quotes_all.get(ticker, {}) if state.is_open else {}
+
+        vol_series = (
+            pd.to_numeric(volumes[ticker], errors="coerce").dropna()
+            if (volumes is not None and not volumes.empty and ticker in volumes.columns)
+            else pd.Series(dtype=float)
+        )
+        fallback_vol = float(vol_series.iloc[-1]) if not vol_series.empty else None
+        asof_dt: pd.Timestamp | None = None
 
         if state.is_open and td:
             latest_price, prev_close, volume = latest_from_td(td)
             latest_price = latest_price or yq.get("price") or hist_last
             prev_close = prev_close or yq.get("previous_close") or hist_live_prior or hist_prev
-            volume = volume if volume is not None else yq.get("volume")
-            source = "Twelve Data"
+            volume = volume if volume is not None else (yq.get("volume") if yq.get("volume") is not None else fallback_vol)
+            asof_dt = pd.Timestamp(state.now_et.date())
+            source = td.get("source") or "Live"
         elif state.is_open:
             latest_price = yq.get("price") or hist_last
             prev_close = yq.get("previous_close") or hist_live_prior or hist_prev
-            volume = yq.get("volume")
+            volume = yq.get("volume") if yq.get("volume") is not None else fallback_vol
+            asof_dt = yq.get("regular_close_date") or hist_dt
             source = "Yahoo"
         else:
-            if reg_last is not None and reg_prev is not None:
-                latest_price = reg_last
-                prev_close = reg_prev
-            elif yq.get("regular_close") is not None and yq.get("regular_prev_close") is not None:
-                latest_price = yq.get("regular_close")
-                prev_close = yq.get("regular_prev_close")
-            else:
-                latest_price = hist_last
-                prev_close = hist_prev
-            volume = yq.get("volume")
-            source = "Close"
+            candidates = []
+            if alp:
+                candidates.append(
+                    (
+                        alp.get("regular_close"),
+                        alp.get("regular_prev_close"),
+                        alp.get("regular_close_date"),
+                        "Close · Alpaca",
+                        0,
+                    )
+                )
+            if fh:
+                candidates.append(
+                    (
+                        fh.get("regular_close"),
+                        fh.get("regular_prev_close"),
+                        fh.get("regular_close_date"),
+                        "Close · Finnhub",
+                        1,
+                    )
+                )
+            candidates.append((reg_last, reg_prev, reg_dt, "Close · EOD", 2))
+            if yq:
+                candidates.append(
+                    (
+                        yq.get("regular_close"),
+                        yq.get("regular_prev_close"),
+                        yq.get("regular_close_date"),
+                        "Close · Yahoo",
+                        3,
+                    )
+                )
+            candidates.append((hist_last, hist_prev, hist_dt, "Close · Hist", 4))
+
+            latest_price, prev_close, asof_dt, source = pick_freshest_closed_pair(candidates)
+            volume = (
+                alp.get("volume")
+                if (alp and alp.get("volume") is not None and source == "Close · Alpaca")
+                else (yq.get("volume") if yq.get("volume") is not None else fallback_vol)
+            )
+
+        if asof_dt is not None:
+            sector_stock_dates.append(pd.Timestamp(asof_dt).tz_localize(None))
 
         daily_ret = (float(latest_price) / float(prev_close) - 1.0) if latest_price is not None and prev_close not in (None, 0) else None
         avg_vol = avg_3m_volume(volumes, ticker)
@@ -903,6 +1149,7 @@ if active_page == "Dashboard":
                 "5Y Return": return_since(price_series, latest_price, years=5) if latest_price else None,
                 "Market Cap": cap,
                 "Index Weight": weight,
+                "As-Of": pd.Timestamp(asof_dt).strftime("%Y-%m-%d") if asof_dt is not None else "—",
                 "Source": source,
             }
         )
@@ -911,7 +1158,7 @@ if active_page == "Dashboard":
     preferred_order = [
         "Ticker", "Name", "Price", "Daily Return", "Volume", "Vol / 3M Avg", "Forward P/E",
         "YTD Return", "1M Return", "3M Return", "6M Return", "1Y Return", "3Y Return", "5Y Return",
-        "Market Cap", "Index Weight", "Source",
+        "Market Cap", "Index Weight", "As-Of", "Source",
     ]
     stock_df = stock_df[preferred_order]
 
@@ -955,7 +1202,14 @@ if active_page == "Dashboard":
     b4.metric("Above MA20", fmt_pct(pct_above_ma(20)))
     b5.metric("Above MA50", fmt_pct(pct_above_ma(50)))
     b6.metric("Above MA200", fmt_pct(pct_above_ma(200)))
-    st.caption("Above MA 指当前价格高于对应日均线的成分股占比；等权与市值加权差异可用于判断涨跌是否集中在少数大市值龙头。")
+    sector_asof_note = (
+        f"成分股最新价格日期：**{max(sector_stock_dates).strftime('%Y-%m-%d')}** · "
+        if sector_stock_dates
+        else ""
+    )
+    st.caption(
+        f"{sector_asof_note}Above MA 指当前价格高于对应日均线的成分股占比；等权与市值加权差异可用于判断涨跌是否集中在少数大市值龙头。"
+    )
 
     stock_formatters = {
         "Price": fmt_price,
@@ -998,20 +1252,33 @@ if active_page == "Dashboard":
     stock_options = list(stock_to_sector.keys())
     option_labels = {ticker: f"{ticker} — {stock_to_name[ticker]}" for ticker in stock_options}
 
-    def _default_level3_index() -> int:
-        preferred = selected_tickers[0] if selected_tickers else stock_options[0]
-        try:
-            return stock_options.index(preferred)
-        except ValueError:
-            return 0
+    # Auto-sync the Level 4 stock selector when the user switches Level 3's sector
+    # so the charts immediately reflect a member of the newly chosen sector.
+    preferred_ticker = selected_tickers[0] if (selected_tickers and selected_tickers[0] in stock_options) else stock_options[0]
+    if st.session_state.get("_last_selected_sector") != selected_sector:
+        st.session_state["_last_selected_sector"] = selected_sector
+        st.session_state["level3_ticker"] = preferred_ticker
+    elif st.session_state.get("level3_ticker") not in stock_options:
+        st.session_state["level3_ticker"] = preferred_ticker
 
-    level3_ticker = st.selectbox(
-        "选择个股",
-        stock_options,
-        index=_default_level3_index(),
-        format_func=lambda x: option_labels[x],
-        key="level3_ticker",
-    )
+    sel_col, refresh_stock_col = st.columns([4.4, 1.4])
+    with sel_col:
+        level3_ticker = st.selectbox(
+            "选择个股",
+            stock_options,
+            format_func=lambda x: option_labels[x],
+            key="level3_ticker",
+        )
+    with refresh_stock_col:
+        st.markdown("<div style='height:1.72rem;'></div>", unsafe_allow_html=True)
+        if st.button(
+            "刷新当前个股数据",
+            use_container_width=True,
+            key="refresh_single_stock_btn",
+            help="清空四级个股 K 线、估值、EPS、事件与现金流缓存并重新拉取最新数据。",
+        ):
+            clear_single_stock_caches()
+            st.rerun()
 
     sector_name = stock_to_sector[level3_ticker]
     st.caption(f"所属板块：**{sector_name}**")
@@ -1132,6 +1399,8 @@ if active_page == "Dashboard":
     if ohlcv.empty:
         st.warning(f"{level3_ticker} 暂时没有可用的历史 OHLCV 数据。")
     else:
+        ohlcv_last_dt = pd.Timestamp(ohlcv.index.max()).strftime("%Y-%m-%d")
+        st.caption(f"{level3_ticker} 日线 K 线数据截至：**{ohlcv_last_dt}**（若需立即拉取最新财报/估值，可点上方「刷新当前个股数据」）。")
         # Technical indicators are calculated before clipping so the first visible
         # point can still have 10/30/120-day averages and MACD context.
         tech = ohlcv.copy()
@@ -1593,17 +1862,14 @@ if active_page == "Dashboard":
     with st.expander("数据源、指数方法与刷新规则"):
         st.markdown(
             f"""
-    - **指数基准**：{INDEX_BASE_DATE.strftime('%Y-%m-%d')} 收盘 = {INDEX_BASE_VALUE:.0f}。
-    - **指数方法**：链式市值加权研究指数；后上市股票从具备前一交易日价格后纳入。
-    - **按需手动刷新**：默认首屏不自动消耗实时额度。顶部拆分为 **“刷新市场概览”**（仅刷新当前开市市场标的）、**“刷新当前板块”**（美股盘中仅刷新三级选中板块 2–6 只股票，省额度不超限）与 **“刷新全部AI股 / 刷新收盘缓存”**。未获 Twelve Data 返回的标的自动回退 Yahoo。
-    - **市场概览**：道琼斯、标普500、纳斯达克综合、纳斯达克100、IWD、IWF、NASDAQ Biotechnology Index、比特币、黄金、Brent、铜、美元指数；统一显示当日、YTD、1M、3M、6M、1Y、3Y、5Y。
-    - **实时数据保存范围**：本次浏览器会话内保留最近一次手动刷新结果；重新启动 App 后重新获取。
-    - **收盘后**：美股指数、AI板块和个股统一使用同源 regular-session close / previous close 配对计算当日涨跌，避免缓存时间差失真；盘后美股价格不作为主价格。
+    - **多源分层架构（Plan B）**：收盘历史优先读取 GitHub Actions 盘后自动同步的本地压缩 EOD 快照（`data/ai_stocks_eod_*.csv.gz` 与 `data/ai_universe_meta.json`），零 Streamlit Cloud 限流风险；收盘后实时校验与盘中刷新按 **Alpaca Data API v2 → Finnhub → Twelve Data → Yahoo Finance** 顺序自动降级。
+    - **按交易日取最新收盘**：收盘后自动对比多数据源的 `as_of` 日期，始终采用最新完整交易日的同源 `(close, previous_close)` 配对，杜绝陈旧缓存覆盖最新收盘价，并在一级/二级/三级/四级明确展示数据截止日期。
+    - **指数基准与方法**：{INDEX_BASE_DATE.strftime('%Y-%m-%d')} 收盘 = {INDEX_BASE_VALUE:.0f}；链式市值加权研究指数，后上市股票从具备前一交易日价格后纳入。
+    - **按需手动刷新**：默认首屏不自动消耗盘中 API 额度。顶部拆分为 **“刷新市场概览”**、**“刷新当前板块”** 与 **“刷新全部AI股 / 刷新收盘缓存”**（收盘后点击会彻底清空全部行情、市值、估值与四级个股缓存）；四级个股区另设 **“刷新当前个股数据”** 按钮。
+    - **实时快照有效期**：手动拉取的盘中快照在当前会话保留 15 分钟，超时自动过期，避免旧价格覆盖最新行情。
     - **页面按需加载**：顶层切换采用按页渲染，浏览 Dashboard 时不会在后台重复拉取新闻 RSS 或基本面页面。
-    - **历史收益率**：YTD、1M、3M、6M、1Y、3Y、5Y均由该 ticker 自身历史计算；历史不足显示“—”。
-    - **SKHY**：只使用 SKHY US，自上市前不使用 000660.KS 回填。
-    - **成交量比**：当日累计/收盘成交量 ÷ 最近约63个交易日平均成交量。
-    - **Forward P/E / Market Cap**：Yahoo Finance 低频并发缓存。
+    - **历史收益率**：YTD、1M、3M、6M、1Y、3Y、5Y 均由该 ticker 自身调整后历史计算；历史不足显示“—”。SKHY 只使用 SKHY US。
+    - **成交量比**：当日累计/收盘成交量 ÷ 最近约 63 个交易日平均成交量。
     - **颜色**：正收益绿色、负收益红色；Vol / 3M Avg ≥ 1.5x 为橙色。
             """
         )

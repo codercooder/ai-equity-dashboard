@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+import time
 import html as html_lib
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from urllib.parse import quote_plus
 import xml.etree.ElementTree as ET_XML
 from zoneinfo import ZoneInfo
@@ -24,6 +27,17 @@ ET = ZoneInfo("America/New_York")
 INDEX_BASE_DATE = pd.Timestamp("2021-01-04")
 INDEX_BASE_VALUE = 1000.0
 
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+EOD_STOCKS_ADJ_PATH = DATA_DIR / "ai_stocks_eod_close.csv.gz"
+EOD_STOCKS_REG_PATH = DATA_DIR / "ai_stocks_eod_regular.csv.gz"
+EOD_STOCKS_VOL_PATH = DATA_DIR / "ai_stocks_eod_volume.csv.gz"
+EOD_BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
+EOD_META_PATH = DATA_DIR / "ai_universe_meta.json"
+
+ALPACA_DATA_BASE = "https://data.alpaca.markets/v2"
+FINNHUB_BASE = "https://finnhub.io/api/v1"
+
 
 @dataclass
 class MarketState:
@@ -32,6 +46,54 @@ class MarketState:
     now_et: datetime
     session_open: datetime | None
     session_close: datetime | None
+
+
+def _read_secret(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
+def _alpaca_headers() -> dict[str, str] | None:
+    key = _read_secret("ALPACA_API_KEY")
+    secret = _read_secret("ALPACA_API_SECRET")
+    enabled = os.getenv("ENABLE_ALPACA", "true").lower() not in {"0", "false", "no"}
+    if not key or not secret or not enabled:
+        return None
+    return {
+        "APCA-API-KEY-ID": key,
+        "APCA-API-SECRET-KEY": secret,
+        "Accept": "application/json",
+    }
+
+
+def alpaca_enabled() -> bool:
+    return bool(_alpaca_headers())
+
+
+def _finnhub_key() -> str | None:
+    key = _read_secret("FINNHUB_API_KEY")
+    enabled = os.getenv("ENABLE_FINNHUB", "true").lower() not in {"0", "false", "no"}
+    return key if key and enabled else None
+
+
+def finnhub_enabled() -> bool:
+    return bool(_finnhub_key())
+
+
+def _twelve_data_key() -> str | None:
+    """Read Twelve Data key from local .env/environment or Streamlit Cloud Secrets."""
+    key = _read_secret("TWELVE_DATA_API_KEY")
+    enabled = os.getenv("ENABLE_TWELVE_DATA", "true").lower() not in {"0", "false", "no"}
+    return key if key and enabled else None
+
+
+def twelve_data_enabled() -> bool:
+    return bool(_twelve_data_key())
 
 
 def market_state() -> MarketState:
@@ -55,122 +117,488 @@ def market_state() -> MarketState:
     return MarketState("LIVE" if is_open else "CLOSED", is_open, now, open_et, close_et)
 
 
-@st.cache_data(ttl=60 * 60, show_spinner=False)
-def download_history(tickers: tuple[str, ...], period: str = "10y") -> pd.DataFrame:
-    """Adjusted daily close used for return and index calculations."""
-    data = yf.download(
-        list(tickers),
-        period=period,
-        interval="1d",
-        auto_adjust=False,
-        progress=False,
-        group_by="column",
-        threads=True,
-    )
-    if data.empty:
+def latest_completed_us_session() -> pd.Timestamp | None:
+    """Return the date of the most recently completed regular NYSE session."""
+    now = datetime.now(ET)
+    nyse = mcal.get_calendar("NYSE")
+    start = (now.date() - timedelta(days=10)).isoformat()
+    end = now.date().isoformat()
+    schedule = nyse.schedule(start_date=start, end_date=end)
+    if schedule.empty:
+        return None
+    completed = []
+    for dt_idx, row in schedule.iterrows():
+        close_et = row["market_close"].tz_convert(ET).to_pydatetime()
+        if now >= close_et + timedelta(minutes=5):
+            completed.append(pd.Timestamp(dt_idx).tz_localize(None).normalize())
+    return max(completed) if completed else None
+
+
+def _read_eod_csv(path: Path) -> pd.DataFrame:
+    if not path.exists():
         return pd.DataFrame()
-
-    if isinstance(data.columns, pd.MultiIndex):
-        px = data["Adj Close"].copy() if "Adj Close" in data.columns.get_level_values(0) else data["Close"].copy()
-    else:
-        col = "Adj Close" if "Adj Close" in data.columns else "Close"
-        px = data[[col]].rename(columns={col: tickers[0]})
-
-    if isinstance(px, pd.Series):
-        px = px.to_frame(name=tickers[0])
-
-    px.index = pd.to_datetime(px.index).tz_localize(None)
-    return px.sort_index()
+    try:
+        df = pd.read_csv(path, index_col=0)
+        df.index = pd.to_datetime(df.index, errors="coerce").tz_localize(None)
+        df = df[~df.index.isna()].sort_index()
+        return df[~df.index.duplicated(keep="last")]
+    except Exception:
+        return pd.DataFrame()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def download_regular_closes(tickers: tuple[str, ...], period: str = "5d") -> pd.DataFrame:
-    """Unadjusted regular-session daily closes for completed-session return snapshots."""
-    data = yf.download(
-        list(tickers),
-        period=period,
-        interval="1d",
-        auto_adjust=False,
-        progress=False,
-        group_by="column",
-        threads=True,
-    )
-    if data.empty:
-        return pd.DataFrame()
-
-    if isinstance(data.columns, pd.MultiIndex):
-        px = data["Close"].copy()
-    else:
-        px = data[["Close"]].rename(columns={"Close": tickers[0]})
-
-    if isinstance(px, pd.Series):
-        px = px.to_frame(name=tickers[0])
-
-    px.index = pd.to_datetime(px.index).tz_localize(None)
-    return px.sort_index()
-
-
-@st.cache_data(ttl=60 * 60, show_spinner=False)
-def download_volume_history(tickers: tuple[str, ...], period: str = "6mo") -> pd.DataFrame:
-    data = yf.download(
-        list(tickers),
-        period=period,
-        interval="1d",
-        auto_adjust=False,
-        progress=False,
-        group_by="column",
-        threads=True,
-    )
-    if data.empty:
-        return pd.DataFrame()
-
-    if isinstance(data.columns, pd.MultiIndex):
-        vol = data["Volume"].copy()
-    else:
-        vol = data[["Volume"]].rename(columns={"Volume": tickers[0]})
-
-    if isinstance(vol, pd.Series):
-        vol = vol.to_frame(name=tickers[0])
-
-    vol.index = pd.to_datetime(vol.index).tz_localize(None)
-    return vol.sort_index()
-
-
-def _fetch_single_market_cap(ticker: str) -> tuple[str, float | None]:
-    obj = yf.Ticker(ticker)
-    value = None
-    try:
-        fi = obj.fast_info
-        if hasattr(fi, "get"):
-            value = fi.get("market_cap") or fi.get("marketCap")
-        if value is None and hasattr(fi, "market_cap"):
-            value = fi.market_cap
-    except Exception:
-        pass
-
-    if value is None:
+def load_eod_store() -> dict:
+    """Load persisted daily EOD price/volume/metadata store written by GitHub Actions."""
+    meta = {}
+    if EOD_META_PATH.exists():
         try:
-            value = obj.info.get("marketCap")
+            meta = json.loads(EOD_META_PATH.read_text(encoding="utf-8"))
         except Exception:
-            pass
+            meta = {}
+    return {
+        "stocks_adj": _read_eod_csv(EOD_STOCKS_ADJ_PATH),
+        "stocks_reg": _read_eod_csv(EOD_STOCKS_REG_PATH),
+        "stocks_vol": _read_eod_csv(EOD_STOCKS_VOL_PATH),
+        "benchmarks": _read_eod_csv(EOD_BENCHMARKS_PATH),
+        "meta": meta if isinstance(meta, dict) else {},
+    }
 
+
+def eod_store_status() -> dict:
+    """Return lightweight status metadata for the persisted EOD snapshot store."""
+    store = load_eod_store()
+    meta = store.get("meta") or {}
+    stocks_as_of = meta.get("stocks_as_of")
+    if not stocks_as_of and not store["stocks_adj"].empty:
+        stocks_as_of = pd.Timestamp(store["stocks_adj"].index.max()).strftime("%Y-%m-%d")
+    benchmarks_as_of = meta.get("benchmarks_as_of")
+    if not benchmarks_as_of and not store["benchmarks"].empty:
+        benchmarks_as_of = pd.Timestamp(store["benchmarks"].index.max()).strftime("%Y-%m-%d")
+    return {
+        "available": bool(not store["stocks_adj"].empty or not store["benchmarks"].empty),
+        "stocks_as_of": stocks_as_of,
+        "benchmarks_as_of": benchmarks_as_of,
+        "price_source": meta.get("price_source") or "EOD Store",
+        "updated_at_utc": meta.get("updated_at_utc"),
+    }
+
+
+def _eod_frame_is_fresh(df: pd.DataFrame, tickers: tuple[str, ...]) -> bool:
+    if df.empty or not tickers:
+        return False
+    covered = [t for t in tickers if t in df.columns and not df[t].dropna().empty]
+    if len(covered) < max(1, int(len(tickers) * 0.85)):
+        return False
+    target = latest_completed_us_session()
+    if target is None:
+        return True
+    last_dt = pd.Timestamp(df.index.max()).tz_localize(None).normalize()
+    return last_dt >= target
+
+
+def _is_us_equity_symbol(symbol: str) -> bool:
+    return bool(symbol) and not symbol.startswith("^") and "=" not in symbol and "-" not in symbol and "." not in symbol
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def alpaca_snapshots(tickers: tuple[str, ...]) -> dict[str, dict]:
+    """Batch fetch US equity snapshots from Alpaca Data API v2 (1 call for up to 50 symbols)."""
+    headers = _alpaca_headers()
+    if not headers or not tickers:
+        return {}
+
+    symbols = tuple(dict.fromkeys(t for t in tickers if _is_us_equity_symbol(t)))
+    if not symbols:
+        return {}
+
+    out: dict[str, dict] = {}
+    chunk_size = 50
+    for i in range(0, len(symbols), chunk_size):
+        chunk = symbols[i : i + chunk_size]
+        payload = None
+        for feed in ("iex", "sip"):
+            try:
+                r = requests.get(
+                    f"{ALPACA_DATA_BASE}/stocks/snapshots",
+                    headers=headers,
+                    params={"symbols": ",".join(chunk), "feed": feed},
+                    timeout=12,
+                )
+                if r.status_code in (401, 403):
+                    continue
+                r.raise_for_status()
+                payload = r.json()
+                break
+            except Exception:
+                continue
+        if not isinstance(payload, dict):
+            continue
+
+        for sym in chunk:
+            snap = payload.get(sym)
+            if not isinstance(snap, dict):
+                continue
+            trade = snap.get("latestTrade") or {}
+            daily = snap.get("dailyBar") or {}
+            prev_bar = snap.get("prevDailyBar") or {}
+            try:
+                trade_px = float(trade["p"]) if trade.get("p") is not None else None
+            except Exception:
+                trade_px = None
+            try:
+                daily_close = float(daily["c"]) if daily.get("c") is not None else None
+            except Exception:
+                daily_close = None
+            try:
+                prev_close = float(prev_bar["c"]) if prev_bar.get("c") is not None else None
+            except Exception:
+                prev_close = None
+            try:
+                vol = float(daily["v"]) if daily.get("v") is not None else None
+            except Exception:
+                vol = None
+            daily_ts = daily.get("t")
+            close_date = (
+                pd.Timestamp(str(daily_ts)[:10]).tz_localize(None)
+                if daily_ts
+                else None
+            )
+            price = trade_px or daily_close
+            if price is not None and np.isfinite(price) and price > 0:
+                out[sym] = {
+                    "price": price,
+                    "close": price,
+                    "previous_close": prev_close,
+                    "volume": vol,
+                    "regular_close": daily_close,
+                    "regular_prev_close": prev_close,
+                    "regular_close_date": close_date,
+                    "source": "Alpaca",
+                }
+    return out
+
+
+def _alpaca_bars_matrix(
+    tickers: tuple[str, ...],
+    *,
+    start: str,
+    adjustment: str = "all",
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    headers = _alpaca_headers()
+    symbols = [t for t in dict.fromkeys(tickers) if _is_us_equity_symbol(t)]
+    if not headers or not symbols:
+        return pd.DataFrame(), pd.DataFrame()
+
+    end_iso = (datetime.now(timezone.utc) - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for feed in ("sip", "iex"):
+        close_map: dict[str, dict[str, float]] = {}
+        vol_map: dict[str, dict[str, float]] = {}
+        ok = True
+        for i in range(0, len(symbols), 40):
+            chunk = symbols[i : i + 40]
+            page_token = None
+            while True:
+                params: dict[str, object] = {
+                    "symbols": ",".join(chunk),
+                    "timeframe": "1Day",
+                    "start": start,
+                    "end": end_iso,
+                    "adjustment": adjustment,
+                    "feed": feed,
+                    "limit": 10000,
+                }
+                if page_token:
+                    params["page_token"] = page_token
+                try:
+                    r = requests.get(
+                        f"{ALPACA_DATA_BASE}/stocks/bars",
+                        headers=headers,
+                        params=params,
+                        timeout=20,
+                    )
+                    if r.status_code in (401, 403, 422):
+                        ok = False
+                        break
+                    r.raise_for_status()
+                    payload = r.json()
+                except Exception:
+                    ok = False
+                    break
+                for sym, bars in (payload.get("bars") or {}).items():
+                    c_dict = close_map.setdefault(sym, {})
+                    v_dict = vol_map.setdefault(sym, {})
+                    for bar in bars or []:
+                        dt = str(bar.get("t", ""))[:10]
+                        if dt and bar.get("c") is not None:
+                            c_dict[dt] = float(bar["c"])
+                        if dt and bar.get("v") is not None:
+                            v_dict[dt] = float(bar["v"])
+                page_token = payload.get("next_page_token")
+                if not page_token:
+                    break
+            if not ok:
+                break
+        if ok and close_map:
+            cdf = pd.DataFrame({s: pd.Series(v, dtype=float) for s, v in close_map.items()})
+            vdf = pd.DataFrame({s: pd.Series(v, dtype=float) for s, v in vol_map.items()})
+            for df in (cdf, vdf):
+                if not df.empty:
+                    df.index = pd.to_datetime(df.index, errors="coerce").tz_localize(None)
+                    df.sort_index(inplace=True)
+            return cdf, vdf
+    return pd.DataFrame(), pd.DataFrame()
+
+
+def _fetch_single_finnhub_quote(ticker: str, api_key: str) -> tuple[str, dict | None]:
     try:
-        value = float(value)
-        if np.isfinite(value) and value > 0:
-            return ticker, value
+        r = requests.get(
+            f"{FINNHUB_BASE}/quote",
+            params={"symbol": ticker, "token": api_key},
+            timeout=10,
+        )
+        r.raise_for_status()
+        payload = r.json() or {}
+        c = float(payload.get("c")) if payload.get("c") is not None else None
+        pc = float(payload.get("pc")) if payload.get("pc") is not None else None
+        t = payload.get("t")
+        close_date = (
+            pd.Timestamp(datetime.fromtimestamp(int(t), tz=ET).date())
+            if isinstance(t, (int, float)) and t > 0
+            else None
+        )
+        if c is not None and np.isfinite(c) and c > 0:
+            return ticker, {
+                "price": c,
+                "close": c,
+                "previous_close": pc if (pc is not None and np.isfinite(pc) and pc > 0) else None,
+                "volume": None,
+                "regular_close": c,
+                "regular_prev_close": pc if (pc is not None and np.isfinite(pc) and pc > 0) else None,
+                "regular_close_date": close_date,
+                "source": "Finnhub",
+            }
     except Exception:
         pass
     return ticker, None
 
 
-@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
+def finnhub_quotes(tickers: tuple[str, ...]) -> dict[str, dict]:
+    """Fetch accurate US equity quotes from Finnhub (60 calls/min free tier)."""
+    api_key = _finnhub_key()
+    symbols = tuple(dict.fromkeys(t for t in tickers if _is_us_equity_symbol(t)))
+    if not api_key or not symbols:
+        return {}
+    out: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=min(4, len(symbols))) as pool:
+        futures = [pool.submit(_fetch_single_finnhub_quote, sym, api_key) for sym in symbols]
+        for fut in as_completed(futures):
+            try:
+                sym, item = fut.result()
+                if item is not None:
+                    out[sym] = item
+            except Exception:
+                continue
+    return out
+
+
+def _yahoo_download_field(
+    tickers: tuple[str, ...],
+    *,
+    period: str,
+    field: str,
+    fallback_field: str | None = None,
+) -> pd.DataFrame:
+    if not tickers:
+        return pd.DataFrame()
+    try:
+        data = yf.download(
+            list(tickers),
+            period=period,
+            interval="1d",
+            auto_adjust=False,
+            progress=False,
+            group_by="column",
+            threads=True,
+        )
+    except Exception:
+        return pd.DataFrame()
+    if data is None or data.empty:
+        return pd.DataFrame()
+
+    if isinstance(data.columns, pd.MultiIndex):
+        lvl0 = data.columns.get_level_values(0)
+        col = field if field in lvl0 else (fallback_field if fallback_field and fallback_field in lvl0 else None)
+        if not col:
+            return pd.DataFrame()
+        px = data[col].copy()
+    else:
+        col = field if field in data.columns else (fallback_field if fallback_field and fallback_field in data.columns else None)
+        if not col:
+            return pd.DataFrame()
+        px = data[[col]].rename(columns={col: tickers[0]})
+
+    if isinstance(px, pd.Series):
+        px = px.to_frame(name=tickers[0])
+    px.index = pd.to_datetime(px.index, errors="coerce").tz_localize(None)
+    return px[~px.index.isna()].sort_index()
+
+
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def download_history(tickers: tuple[str, ...], period: str = "10y") -> pd.DataFrame:
+    """Adjusted daily close: offline EOD store first, topped up by Alpaca/Yahoo when needed."""
+    store = load_eod_store()
+    is_benchmark_req = any(not _is_us_equity_symbol(t) for t in tickers)
+    stored = store["benchmarks"] if is_benchmark_req else store["stocks_adj"]
+    subset_cols = [t for t in tickers if t in stored.columns]
+    base = stored[subset_cols].copy() if subset_cols else pd.DataFrame()
+
+    if _eod_frame_is_fresh(base, tickers):
+        return base.sort_index()
+
+    fresh = pd.DataFrame()
+    if not is_benchmark_req and alpaca_enabled():
+        start_str = (
+            (base.index.max() - pd.Timedelta(days=15)).strftime("%Y-%m-%d")
+            if not base.empty
+            else "2020-06-01"
+        )
+        alp_close, _ = _alpaca_bars_matrix(tickers, start=start_str, adjustment="all")
+        fresh = alp_close
+
+    missing = tuple(
+        t for t in tickers
+        if (fresh.empty or t not in fresh.columns or fresh[t].dropna().empty)
+    )
+    if missing:
+        yf_period = "1mo" if (not base.empty and len(base) > 250 and set(missing).issubset(set(base.columns))) else period
+        yf_df = _yahoo_download_field(missing, period=yf_period, field="Adj Close", fallback_field="Close")
+        fresh = fresh.combine_first(yf_df) if not fresh.empty else yf_df
+
+    if base.empty:
+        return fresh.sort_index() if not fresh.empty else pd.DataFrame()
+    if fresh.empty:
+        return base.sort_index()
+    out = fresh.combine_first(base)
+    return out[~out.index.duplicated(keep="last")].sort_index()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def download_regular_closes(tickers: tuple[str, ...], period: str = "5d") -> pd.DataFrame:
+    """Unadjusted regular-session daily closes for completed-session return snapshots."""
+    store = load_eod_store()
+    stored = store["stocks_reg"]
+    subset_cols = [t for t in tickers if t in stored.columns]
+    base = stored[subset_cols].tail(10).copy() if subset_cols else pd.DataFrame()
+
+    if _eod_frame_is_fresh(base, tickers):
+        return base.sort_index()
+
+    fresh = pd.DataFrame()
+    if alpaca_enabled():
+        start_str = (datetime.now(ET).date() - timedelta(days=14)).isoformat()
+        fresh, _ = _alpaca_bars_matrix(tickers, start=start_str, adjustment="raw")
+
+    missing = tuple(
+        t for t in tickers
+        if (fresh.empty or t not in fresh.columns or fresh[t].dropna().empty)
+    )
+    if missing:
+        yf_df = _yahoo_download_field(missing, period=period, field="Close")
+        fresh = fresh.combine_first(yf_df) if not fresh.empty else yf_df
+
+    if base.empty:
+        return fresh.sort_index() if not fresh.empty else pd.DataFrame()
+    if fresh.empty:
+        return base.sort_index()
+    out = fresh.combine_first(base)
+    return out[~out.index.duplicated(keep="last")].sort_index()
+
+
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def download_volume_history(tickers: tuple[str, ...], period: str = "6mo") -> pd.DataFrame:
+    store = load_eod_store()
+    stored = store["stocks_vol"]
+    subset_cols = [t for t in tickers if t in stored.columns]
+    base = stored[subset_cols].copy() if subset_cols else pd.DataFrame()
+
+    if _eod_frame_is_fresh(base, tickers):
+        return base.sort_index()
+
+    fresh = pd.DataFrame()
+    if alpaca_enabled():
+        start_str = (datetime.now(ET).date() - timedelta(days=200)).isoformat()
+        _, fresh = _alpaca_bars_matrix(tickers, start=start_str, adjustment="raw")
+
+    missing = tuple(
+        t for t in tickers
+        if (fresh.empty or t not in fresh.columns or fresh[t].dropna().empty)
+    )
+    if missing:
+        yf_df = _yahoo_download_field(missing, period=period, field="Volume")
+        fresh = fresh.combine_first(yf_df) if not fresh.empty else yf_df
+
+    if base.empty:
+        return fresh.sort_index() if not fresh.empty else pd.DataFrame()
+    if fresh.empty:
+        return base.sort_index()
+    out = fresh.combine_first(base)
+    return out[~out.index.duplicated(keep="last")].sort_index()
+
+
+def _fetch_single_market_cap(ticker: str) -> tuple[str, float | None]:
+    for attempt in range(2):
+        obj = yf.Ticker(ticker)
+        value = None
+        try:
+            fi = obj.fast_info
+            if hasattr(fi, "get"):
+                value = fi.get("market_cap") or fi.get("marketCap")
+            if value is None and hasattr(fi, "market_cap"):
+                value = fi.market_cap
+        except Exception:
+            pass
+
+        if value is None:
+            try:
+                value = obj.info.get("marketCap")
+            except Exception:
+                pass
+
+        try:
+            value = float(value)
+            if np.isfinite(value) and value > 0:
+                return ticker, value
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(0.35)
+    return ticker, None
+
+
+@st.cache_data(ttl=60 * 60 * 4, show_spinner=False)
 def market_caps(tickers: tuple[str, ...]) -> dict[str, float]:
-    """Market cap with fast_info first and info.marketCap as fallback (concurrent)."""
+    """Market caps from daily EOD metadata first, filling only missing tickers from Yahoo."""
     out: dict[str, float] = {}
     if not tickers:
         return out
-    with ThreadPoolExecutor(max_workers=min(8, len(tickers))) as pool:
-        futures = [pool.submit(_fetch_single_market_cap, t) for t in tickers]
+
+    store_meta = (load_eod_store().get("meta") or {}).get("tickers") or {}
+    for t in tickers:
+        raw = (store_meta.get(t) or {}).get("market_cap")
+        try:
+            val = float(raw)
+            if np.isfinite(val) and val > 0:
+                out[t] = val
+        except Exception:
+            pass
+
+    missing = [t for t in tickers if t not in out]
+    if not missing:
+        return out
+
+    with ThreadPoolExecutor(max_workers=min(3, len(missing))) as pool:
+        futures = [pool.submit(_fetch_single_market_cap, t) for t in missing]
         for fut in as_completed(futures):
             try:
                 ticker, val = fut.result()
@@ -181,52 +609,56 @@ def market_caps(tickers: tuple[str, ...]) -> dict[str, float]:
     return out
 
 
-def _fetch_single_fundamental(ticker: str) -> tuple[str, dict]:
-    try:
-        info = yf.Ticker(ticker).info
-        return ticker, {
-            "forwardPE": info.get("forwardPE"),
-            "longName": info.get("longName") or info.get("shortName") or NAME_MAP.get(ticker, ticker),
-        }
-    except Exception:
-        return ticker, {
-            "forwardPE": None,
-            "longName": NAME_MAP.get(ticker, ticker),
-        }
+def _fetch_single_fundamental(ticker: str) -> tuple[str, dict | None]:
+    for attempt in range(2):
+        try:
+            info = yf.Ticker(ticker).info or {}
+            fpe = info.get("forwardPE")
+            name = info.get("longName") or info.get("shortName")
+            if fpe is not None or name:
+                return ticker, {
+                    "forwardPE": fpe,
+                    "longName": name or NAME_MAP.get(ticker, ticker),
+                }
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(0.35)
+    return ticker, None
 
 
-@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
+@st.cache_data(ttl=60 * 60 * 4, show_spinner=False)
 def fundamentals_for(tickers: tuple[str, ...]) -> dict[str, dict]:
+    """Forward P/E and company names: offline EOD metadata first, Yahoo fallback for gaps."""
     out: dict[str, dict] = {}
     if not tickers:
         return out
-    with ThreadPoolExecutor(max_workers=min(6, len(tickers))) as pool:
-        futures = [pool.submit(_fetch_single_fundamental, t) for t in tickers]
+
+    store_meta = (load_eod_store().get("meta") or {}).get("tickers") or {}
+    missing: list[str] = []
+    for t in tickers:
+        rec = store_meta.get(t) or {}
+        fpe = rec.get("forward_pe")
+        name = rec.get("long_name") or NAME_MAP.get(t, t)
+        if fpe is not None:
+            out[t] = {"forwardPE": fpe, "longName": name}
+        else:
+            out[t] = {"forwardPE": None, "longName": name}
+            missing.append(t)
+
+    if not missing:
+        return out
+
+    with ThreadPoolExecutor(max_workers=min(3, len(missing))) as pool:
+        futures = [pool.submit(_fetch_single_fundamental, t) for t in missing]
         for fut in as_completed(futures):
             try:
                 ticker, item = fut.result()
-                out[ticker] = item
+                if item is not None:
+                    out[ticker] = item
             except Exception:
                 continue
     return out
-
-
-def _twelve_data_key() -> str | None:
-    """Read Twelve Data key from local .env/environment or Streamlit Cloud Secrets."""
-    key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
-
-    if not key:
-        try:
-            key = str(st.secrets.get("TWELVE_DATA_API_KEY", "")).strip()
-        except Exception:
-            key = ""
-
-    enabled = os.getenv("ENABLE_TWELVE_DATA", "true").lower() not in {"0", "false", "no"}
-    return key if key and enabled else None
-
-
-def twelve_data_enabled() -> bool:
-    return bool(_twelve_data_key())
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -271,41 +703,61 @@ def twelve_data_quotes(tickers: tuple[str, ...]) -> dict[str, dict]:
 
 
 def _fetch_single_yahoo_latest(ticker: str) -> tuple[str, dict | None]:
+    obj = yf.Ticker(ticker)
+
+    # Isolate fast_info from history so a fast_info error or rate-limit never
+    # discards the regular daily close history.
+    last_price = None
+    reg_prev_fi = None
     try:
-        obj = yf.Ticker(ticker)
         fi = obj.fast_info
-        last_price = fi.get("last_price") if hasattr(fi, "get") else fi.last_price
-        prev_close = fi.get("previous_close") if hasattr(fi, "get") else fi.previous_close
-        hist = obj.history(period="5d", interval="1d", auto_adjust=False)
-
-        volume = None
-        close = None
-        regular_prev = None
-        close_date = None
-        if not hist.empty:
-            closes = pd.to_numeric(hist["Close"], errors="coerce").dropna()
-            if not closes.empty:
-                close = float(closes.iloc[-1])
-                close_date = pd.Timestamp(closes.index[-1]).tz_localize(None)
-                if len(closes) >= 2:
-                    regular_prev = float(closes.iloc[-2])
-            if "Volume" in hist.columns and pd.notna(hist["Volume"].iloc[-1]):
-                volume = float(hist["Volume"].iloc[-1])
-
-        return ticker, {
-            "price": float(last_price) if last_price is not None and np.isfinite(float(last_price)) else close,
-            "previous_close": (
-                float(prev_close)
-                if prev_close is not None and np.isfinite(float(prev_close))
-                else regular_prev
-            ),
-            "volume": volume,
-            "regular_close": close,
-            "regular_prev_close": regular_prev,
-            "regular_close_date": close_date,
-        }
+        raw_last = fi.get("last_price") if hasattr(fi, "get") else getattr(fi, "last_price", None)
+        # Prefer regular_market_previous_close over previous_close, which in
+        # yfinance can fall back to chartPreviousClose (5d/1mo ago).
+        raw_prev = (
+            (fi.get("regular_market_previous_close") if hasattr(fi, "get") else getattr(fi, "regular_market_previous_close", None))
+            or (fi.get("previous_close") if hasattr(fi, "get") else getattr(fi, "previous_close", None))
+        )
+        if raw_last is not None and np.isfinite(float(raw_last)):
+            last_price = float(raw_last)
+        if raw_prev is not None and np.isfinite(float(raw_prev)) and float(raw_prev) > 0:
+            reg_prev_fi = float(raw_prev)
     except Exception:
+        pass
+
+    volume = None
+    close = None
+    regular_prev = None
+    close_date = None
+    for attempt in range(2):
+        try:
+            hist = obj.history(period="5d", interval="1d", auto_adjust=False)
+            if hist is not None and not hist.empty:
+                closes = pd.to_numeric(hist["Close"], errors="coerce").dropna()
+                if not closes.empty:
+                    close = float(closes.iloc[-1])
+                    close_date = pd.Timestamp(closes.index[-1]).tz_localize(None).normalize()
+                    if len(closes) >= 2:
+                        regular_prev = float(closes.iloc[-2])
+                if "Volume" in hist.columns and pd.notna(hist["Volume"].iloc[-1]):
+                    volume = float(hist["Volume"].iloc[-1])
+            break
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.35)
+
+    if last_price is None and close is None:
         return ticker, None
+
+    return ticker, {
+        "price": last_price if last_price is not None else close,
+        "previous_close": reg_prev_fi if reg_prev_fi is not None else regular_prev,
+        "volume": volume,
+        "regular_close": close,
+        "regular_prev_close": regular_prev,
+        "regular_close_date": close_date,
+        "source": "Yahoo",
+    }
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -313,7 +765,7 @@ def yahoo_latest(tickers: tuple[str, ...]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     if not tickers:
         return out
-    with ThreadPoolExecutor(max_workers=min(6, len(tickers))) as pool:
+    with ThreadPoolExecutor(max_workers=min(3, len(tickers))) as pool:
         futures = [pool.submit(_fetch_single_yahoo_latest, t) for t in tickers]
         for fut in as_completed(futures):
             try:
@@ -326,14 +778,20 @@ def yahoo_latest(tickers: tuple[str, ...]) -> dict[str, dict]:
 
 
 def latest_regular_close(prices: pd.DataFrame, ticker: str) -> tuple[float | None, float | None]:
-    if ticker not in prices.columns:
-        return None, None
-    s = prices[ticker].dropna()
+    last, prev, _ = latest_close_with_date(prices, ticker)
+    return last, prev
+
+
+def latest_close_with_date(prices: pd.DataFrame, ticker: str) -> tuple[float | None, float | None, pd.Timestamp | None]:
+    if prices is None or prices.empty or ticker not in prices.columns:
+        return None, None, None
+    s = pd.to_numeric(prices[ticker], errors="coerce").dropna()
     if s.empty:
-        return None, None
+        return None, None, None
     last = float(s.iloc[-1])
     prev = float(s.iloc[-2]) if len(s) >= 2 else None
-    return last, prev
+    dt = pd.Timestamp(s.index[-1]).tz_localize(None).normalize()
+    return last, prev, dt
 
 
 def price_on_or_before(series: pd.Series, target: pd.Timestamp) -> float | None:
@@ -470,15 +928,88 @@ def pct_change_period(
         return None
     return return_since(s, float(s.iloc[-1]), months=months, years=years, ytd=ytd)
 
+def _alpaca_single_ohlcv(ticker: str, years: int = 10) -> pd.DataFrame:
+    """Fetch split-adjusted daily OHLCV for a single US equity from Alpaca v2."""
+    headers = _alpaca_headers()
+    if not headers or not _is_us_equity_symbol(ticker):
+        return pd.DataFrame()
+
+    start_str = (datetime.now(ET).date() - timedelta(days=366 * years)).isoformat()
+    end_utc = (datetime.now(timezone.utc) - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    for feed, use_end in (("sip", True), ("iex", False)):
+        rows: list[dict] = []
+        page_token = None
+        ok = True
+        for _ in range(15):
+            params: dict[str, str | int] = {
+                "timeframe": "1Day",
+                "start": start_str,
+                "limit": 10000,
+                "adjustment": "split",
+                "feed": feed,
+            }
+            if use_end:
+                params["end"] = end_utc
+            if page_token:
+                params["page_token"] = page_token
+            try:
+                r = requests.get(
+                    f"{ALPACA_DATA_BASE}/stocks/{ticker}/bars",
+                    headers=headers,
+                    params=params,
+                    timeout=15,
+                )
+                if r.status_code in (401, 403, 404):
+                    ok = False
+                    break
+                r.raise_for_status()
+                payload = r.json() or {}
+            except Exception:
+                ok = False
+                break
+
+            bars = payload.get("bars") or []
+            for bar in bars:
+                ts = bar.get("t")
+                if not ts:
+                    continue
+                rows.append(
+                    {
+                        "Date": pd.Timestamp(str(ts)[:10]).tz_localize(None),
+                        "Open": bar.get("o"),
+                        "High": bar.get("h"),
+                        "Low": bar.get("l"),
+                        "Close": bar.get("c"),
+                        "Volume": bar.get("v"),
+                    }
+                )
+            page_token = payload.get("next_page_token")
+            if not page_token:
+                break
+
+        if ok and rows:
+            df = pd.DataFrame(rows).set_index("Date")
+            for c in ["Open", "High", "Low", "Close", "Volume"]:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+            df = df[~df.index.duplicated(keep="last")].sort_index()
+            df = df.dropna(subset=["Open", "High", "Low", "Close"], how="any")
+            if not df.empty:
+                return df
+    return pd.DataFrame()
+
+
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def stock_ohlcv(ticker: str) -> pd.DataFrame:
-    """Daily OHLCV history for Level 3 charts.
+    """Daily OHLCV history for Level 4 charts.
 
-    Use ``yf.download`` first because it is the same Yahoo path that already
-    powers the dashboard's working historical-price tables.  Fall back through
-    shorter periods rather than returning an empty chart when Yahoo rejects a
-    ``period=max`` request for a symbol/session.
+    Prefer Alpaca split-adjusted bars when configured (avoids Streamlit Cloud
+    Yahoo rate limits), then fall back to ``yf.download`` and ``Ticker.history``.
     """
+    if alpaca_enabled() and _is_us_equity_symbol(ticker):
+        alpaca_df = _alpaca_single_ohlcv(ticker, years=10)
+        if not alpaca_df.empty:
+            return alpaca_df
 
     def _normalise(raw: pd.DataFrame) -> pd.DataFrame:
         if raw is None or raw.empty:
@@ -1522,3 +2053,42 @@ def company_news_feed(
     df["published"] = pd.to_datetime(df["published"], utc=True, errors="coerce")
     df = df.sort_values(["published", "importance"], ascending=[False, False], na_position="last")
     return df.reset_index(drop=True)
+
+
+def clear_single_stock_caches() -> None:
+    """Clear all Level 4 single-stock analytics caches."""
+    for fn in (
+        stock_ohlcv,
+        valuation_history,
+        eps_history,
+        _earnings_dates,
+        eps_revision_trend,
+        company_event_snapshot,
+        cashflow_leverage_history,
+    ):
+        try:
+            fn.clear()
+        except Exception:
+            pass
+
+
+def clear_all_market_caches() -> None:
+    """Clear all EOD store, quote, price, market-cap, fundamental, and Level 4 caches."""
+    for fn in (
+        load_eod_store,
+        download_history,
+        download_regular_closes,
+        download_volume_history,
+        market_caps,
+        fundamentals_for,
+        yahoo_latest,
+        alpaca_snapshots,
+        finnhub_quotes,
+        twelve_data_quotes,
+    ):
+        try:
+            fn.clear()
+        except Exception:
+            pass
+    clear_single_stock_caches()
+

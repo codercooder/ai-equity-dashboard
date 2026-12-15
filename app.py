@@ -812,91 +812,289 @@ if active_page == "Dashboard":
     )
     st.dataframe(sector_styler, use_container_width=True, hide_index=True, height=570)
 
-    # AI sector heatmap: Bloomberg-style treemap.
-    heatmap_left, heatmap_right = st.columns([1.25, 4.75])
-    with heatmap_left:
+    # AI sector heatmap: Bloomberg/Finviz-style treemap (Sector + Individual Stocks or Sector-only).
+    heatmap_c1, heatmap_c2, heatmap_c3 = st.columns([1.15, 1.65, 3.2])
+    with heatmap_c1:
         heatmap_period = st.selectbox(
             "Heatmap 区间",
             ["当日", "YTD", "1M", "3M", "6M", "1Y", "3Y"],
             index=0,
             key="sector_heatmap_period",
         )
-    with heatmap_right:
-        st.markdown("**AI Sector Heatmap**")
-        st.caption("方块面积 = 板块总市值；绿色 = 上涨，红色 = 下跌，颜色强度随绝对涨跌幅增加。")
-
-    heatmap_df = sector_df[["板块", "总市值", heatmap_period]].copy()
-    heatmap_df = heatmap_df.dropna(subset=["总市值", heatmap_period])
-    if not heatmap_df.empty:
-        heatmap_df["ReturnPct"] = heatmap_df[heatmap_period] * 100.0
-        heatmap_df["Label"] = heatmap_df["板块"].str.replace(r"^\d+\.\s*", "", regex=True)
-
-        # A robust symmetric colour range preserves contrast when one sector is
-        # an outlier. Small moves stay dark; larger gains/losses become brighter,
-        # matching the visual hierarchy of professional market heatmaps.
-        floor_by_period = {
-            "当日": 3.0,
-            "1M": 10.0,
-            "3M": 20.0,
-            "6M": 35.0,
-            "YTD": 40.0,
-            "1Y": 50.0,
-            "3Y": 120.0,
-        }
-        abs_moves = np.abs(pd.to_numeric(heatmap_df["ReturnPct"], errors="coerce").dropna().to_numpy())
-        robust_move = float(np.nanpercentile(abs_moves, 90)) if len(abs_moves) else 0.0
-        color_limit = max(floor_by_period.get(heatmap_period, 3.0), robust_move)
-        heatmap_df["ColorPct"] = heatmap_df["ReturnPct"].clip(-color_limit, color_limit)
-
-        bloomberg_scale = [
-            (0.00, "#e31b3d"),
-            (0.18, "#b1002d"),
-            (0.38, "#650019"),
-            (0.49, "#2d2d2d"),
-            (0.50, "#242424"),
-            (0.51, "#003516"),
-            (0.62, "#005b24"),
-            (0.82, "#008b34"),
-            (1.00, "#00b83f"),
-        ]
-
-        heatmap_fig = px.treemap(
-            heatmap_df,
-            path=["Label"],
-            values="总市值",
-            color="ColorPct",
-            color_continuous_scale=bloomberg_scale,
-            range_color=(-color_limit, color_limit),
-            color_continuous_midpoint=0,
-            custom_data=["ReturnPct", "总市值"],
+    with heatmap_c2:
+        heatmap_level = st.radio(
+            "Heatmap 粒度",
+            ["板块 + 个股", "仅板块"],
+            index=0,
+            horizontal=True,
+            key="sector_heatmap_level",
         )
-        heatmap_fig.update_traces(
-            texttemplate="<b>%{label}</b><br>%{customdata[0]:+.2f}%",
-            textposition="middle center",
-            textfont=dict(color="white", size=16),
-            marker=dict(line=dict(color="#111111", width=2)),
-            tiling=dict(pad=2),
-            hovertemplate="%{label}<br>Return: %{customdata[0]:+.2f}%<br>Market Cap: $%{customdata[1]:.3s}<extra></extra>",
+    with heatmap_c3:
+        st.markdown("**AI Sector & Stock Heatmap**")
+        st.caption(
+            "方块面积 = 市值；绿色 = 上涨，红色 = 下跌。点击任意板块标题栏可放大查看该板块全部个股，点顶部 AI Universe 返回全景。"
+            if heatmap_level == "板块 + 个股"
+            else "方块面积 = 板块总市值；绿色 = 上涨，红色 = 下跌，颜色强度随绝对涨跌幅增加。"
         )
-        heatmap_fig.update_layout(
-            height=470,
-            margin=dict(l=4, r=4, t=4, b=4),
-            paper_bgcolor="#111111",
-            plot_bgcolor="#111111",
-            font=dict(color="white"),
-            coloraxis_showscale=False,
-        )
-        st.plotly_chart(heatmap_fig, use_container_width=True, config={"displaylogo": False})
-        if heatmap_period == "当日":
-            st.caption(
-                "当日口径：美股盘中按需走 Alpaca / Finnhub / Twelve Data；美股收盘后按最新交易日选取同源 "
-                "regular-session close / previous close，不使用盘后价格。"
-            )
+
+    floor_by_period = {
+        "当日": 3.0,
+        "1M": 10.0,
+        "3M": 20.0,
+        "6M": 35.0,
+        "YTD": 40.0,
+        "1Y": 50.0,
+        "3Y": 120.0,
+    }
+    bloomberg_scale = [
+        (0.00, "#e31b3d"),
+        (0.18, "#b1002d"),
+        (0.38, "#650019"),
+        (0.49, "#2d2d2d"),
+        (0.50, "#242424"),
+        (0.51, "#003516"),
+        (0.62, "#005b24"),
+        (0.82, "#008b34"),
+        (1.00, "#00b83f"),
+    ]
+
+    def _stock_heatmap_metric(ticker: str, period: str) -> tuple[float | None, float | None]:
+        """Compute individual stock return and latest price matching Level 2/3 logic."""
+        hist_last, hist_prev, hist_dt = latest_close_with_date(prices, ticker)
+        if state.is_open and ticker in live_quotes_all:
+            lp, pc, _ = latest_from_td(live_quotes_all.get(ticker))
+            lp = lp or hist_last
+            pc = pc or prior_close_for_live(prices, ticker) or hist_prev
+        elif not state.is_open:
+            candidates = []
+            alp = closed_alpaca_snaps.get(ticker)
+            if isinstance(alp, dict):
+                candidates.append(
+                    (
+                        alp.get("regular_close"),
+                        alp.get("regular_prev_close"),
+                        alp.get("regular_close_date"),
+                        "Alpaca",
+                        0,
+                    )
+                )
+            reg_c, reg_p, reg_dt = latest_close_with_date(regular_closes, ticker)
+            candidates.append((reg_c, reg_p, reg_dt, "Regular", 1))
+            candidates.append((hist_last, hist_prev, hist_dt, "History", 2))
+            lp, pc, _, _ = pick_freshest_closed_pair(candidates)
         else:
-            st.caption(
-                f"{heatmap_period} 为板块市值加权研究指数回报；为避免单一极端板块压缩其他板块色差，"
-                "颜色范围采用对称的稳健尺度，实际回报数字不截断。"
+            lp, pc = hist_last, hist_prev
+
+        if lp is None:
+            return None, None
+        if period == "当日":
+            ret = (float(lp) / float(pc) - 1.0) if pc not in (None, 0) else None
+            return ret, float(lp)
+
+        series = prices[ticker].dropna() if ticker in prices.columns else pd.Series(dtype=float)
+        if series.empty:
+            return None, float(lp)
+        period_kwargs = {
+            "YTD": {"ytd": True},
+            "1M": {"months": 1},
+            "3M": {"months": 3},
+            "6M": {"months": 6},
+            "1Y": {"years": 1},
+            "3Y": {"years": 3},
+        }.get(period, {})
+        return return_since(series, float(lp), **period_kwargs), float(lp)
+
+    if heatmap_level == "板块 + 个股":
+        sector_ret_lookup = {
+            str(row["板块"]): (float(row[heatmap_period]) * 100.0 if pd.notna(row[heatmap_period]) else None)
+            for _, row in sector_df[["板块", heatmap_period]].iterrows()
+        }
+
+        stock_nodes: list[dict] = []
+        for sector_full, members in SECTORS.items():
+            short_sec = pd.Series([sector_full]).str.replace(r"^\d+\.\s*", "", regex=True).iloc[0]
+            for ticker, cfg_name in members:
+                cap = caps.get(ticker)
+                if cap is None or not np.isfinite(float(cap)) or float(cap) <= 0:
+                    continue
+                ret_dec, px_val = _stock_heatmap_metric(ticker, heatmap_period)
+                ret_pct = float(ret_dec) * 100.0 if (ret_dec is not None and np.isfinite(ret_dec)) else None
+                stock_nodes.append(
+                    {
+                        "sector_full": sector_full,
+                        "sector_short": short_sec,
+                        "ticker": ticker,
+                        "name": cfg_name,
+                        "cap": float(cap),
+                        "ret_pct": ret_pct,
+                        "price": px_val,
+                    }
+                )
+
+        if stock_nodes:
+            valid_ret_abs = np.abs([n["ret_pct"] for n in stock_nodes if n["ret_pct"] is not None])
+            robust_move = float(np.nanpercentile(valid_ret_abs, 90)) if len(valid_ret_abs) else 0.0
+            color_limit = max(floor_by_period.get(heatmap_period, 3.0), robust_move)
+
+            by_sector: dict[str, list[dict]] = {}
+            for node in stock_nodes:
+                by_sector.setdefault(node["sector_full"], []).append(node)
+
+            # Compute exact bottom-up sums so branchvalues="total" always matches cleanly.
+            sector_totals: dict[str, float] = {}
+            for sec_full, children in by_sector.items():
+                sector_totals[sec_full] = sum(c["cap"] for c in children)
+            universe_total = sum(sector_totals.values())
+
+            uni_num = sum(n["cap"] * n["ret_pct"] for n in stock_nodes if n["ret_pct"] is not None)
+            uni_den = sum(n["cap"] for n in stock_nodes if n["ret_pct"] is not None)
+            uni_ret_pct = (uni_num / uni_den) if uni_den > 0 else None
+
+            ids: list[str] = ["ROOT::AI"]
+            labels: list[str] = [
+                f"<b>AI Universe</b>  {uni_ret_pct:+.2f}%" if uni_ret_pct is not None else "<b>AI Universe</b>"
+            ]
+            parents: list[str] = [""]
+            values: list[float] = [universe_total]
+            colors: list[float] = [0.0]
+            texts: list[str] = [""]
+            hovertexts: list[str] = [
+                f"<b>AI Universe（{len(stock_nodes)}只成分股）</b><br>"
+                f"{heatmap_period} 市值加权回报: {f'{uni_ret_pct:+.2f}%' if uni_ret_pct is not None else '—'}<br>"
+                f"总市值: {fmt_compact(universe_total, dollar=True)}"
+            ]
+
+            for sec_full, children in by_sector.items():
+                short_sec = children[0]["sector_short"]
+                sec_id = f"SEC::{sec_full}"
+                sec_cap = sector_totals[sec_full]
+                sec_ret = sector_ret_lookup.get(sec_full)
+                if sec_ret is None:
+                    s_num = sum(c["cap"] * c["ret_pct"] for c in children if c["ret_pct"] is not None)
+                    s_den = sum(c["cap"] for c in children if c["ret_pct"] is not None)
+                    sec_ret = (s_num / s_den) if s_den > 0 else None
+
+                sec_label = f"<b>{short_sec}</b>  {sec_ret:+.2f}%" if sec_ret is not None else f"<b>{short_sec}</b>"
+                ids.append(sec_id)
+                labels.append(sec_label)
+                parents.append("ROOT::AI")
+                values.append(sec_cap)
+                # Dark neutral frame for sector headers (Finviz-style) so individual stock colors pop.
+                colors.append(0.0)
+                texts.append("")
+                hovertexts.append(
+                    f"<b>{short_sec}</b><br>"
+                    f"板块 {heatmap_period} 回报: {f'{sec_ret:+.2f}%' if sec_ret is not None else '—'}<br>"
+                    f"板块总市值: {fmt_compact(sec_cap, dollar=True)}<br>"
+                    f"成分股数: {len(children)}（点击放大该板块）"
+                )
+
+                for c in children:
+                    ret_pct = c["ret_pct"]
+                    clipped_color = float(np.clip(ret_pct, -color_limit, color_limit)) if ret_pct is not None else 0.0
+                    ret_str = f"{ret_pct:+.2f}%" if ret_pct is not None else "—"
+                    px_str = fmt_price(c["price"])
+                    ids.append(f"STK::{c['ticker']}")
+                    labels.append(f"<b>{c['ticker']}</b>")
+                    parents.append(sec_id)
+                    values.append(c["cap"])
+                    colors.append(clipped_color)
+                    texts.append(ret_str)
+                    hovertexts.append(
+                        f"<b>{c['ticker']} — {c['name']}</b><br>"
+                        f"板块: {short_sec}<br>"
+                        f"价格: {px_str}<br>"
+                        f"{heatmap_period} 涨跌: {ret_str}<br>"
+                        f"市值: {fmt_compact(c['cap'], dollar=True)}"
+                    )
+
+            heatmap_fig = go.Figure(
+                go.Treemap(
+                    ids=ids,
+                    labels=labels,
+                    parents=parents,
+                    values=values,
+                    branchvalues="total",
+                    text=texts,
+                    textinfo="label+text",
+                    textposition="middle center",
+                    hovertext=hovertexts,
+                    hovertemplate="%{hovertext}<extra></extra>",
+                    marker=dict(
+                        colors=colors,
+                        colorscale=bloomberg_scale,
+                        cmin=-color_limit,
+                        cmax=color_limit,
+                        cmid=0,
+                        showscale=False,
+                        line=dict(color="#111111", width=1.6),
+                        pad=dict(t=24, l=3, r=3, b=3),
+                    ),
+                    root_color="#111111",
+                    pathbar=dict(visible=True, thickness=24),
+                    tiling=dict(packing="squarify", pad=2),
+                    textfont=dict(color="white", size=14),
+                )
             )
+            heatmap_fig.update_layout(
+                height=660,
+                margin=dict(l=4, r=4, t=28, b=4),
+                paper_bgcolor="#111111",
+                plot_bgcolor="#111111",
+                font=dict(color="white"),
+                uniformtext=dict(minsize=9, mode="hide"),
+            )
+            st.plotly_chart(heatmap_fig, use_container_width=True, config={"displaylogo": False})
+    else:
+        heatmap_df = sector_df[["板块", "总市值", heatmap_period]].copy()
+        heatmap_df = heatmap_df.dropna(subset=["总市值", heatmap_period])
+        if not heatmap_df.empty:
+            heatmap_df["ReturnPct"] = heatmap_df[heatmap_period] * 100.0
+            heatmap_df["Label"] = heatmap_df["板块"].str.replace(r"^\d+\.\s*", "", regex=True)
+
+            abs_moves = np.abs(pd.to_numeric(heatmap_df["ReturnPct"], errors="coerce").dropna().to_numpy())
+            robust_move = float(np.nanpercentile(abs_moves, 90)) if len(abs_moves) else 0.0
+            color_limit = max(floor_by_period.get(heatmap_period, 3.0), robust_move)
+            heatmap_df["ColorPct"] = heatmap_df["ReturnPct"].clip(-color_limit, color_limit)
+
+            heatmap_fig = px.treemap(
+                heatmap_df,
+                path=["Label"],
+                values="总市值",
+                color="ColorPct",
+                color_continuous_scale=bloomberg_scale,
+                range_color=(-color_limit, color_limit),
+                color_continuous_midpoint=0,
+                custom_data=["ReturnPct", "总市值"],
+            )
+            heatmap_fig.update_traces(
+                texttemplate="<b>%{label}</b><br>%{customdata[0]:+.2f}%",
+                textposition="middle center",
+                textfont=dict(color="white", size=16),
+                marker=dict(line=dict(color="#111111", width=2)),
+                tiling=dict(pad=2),
+                hovertemplate="%{label}<br>Return: %{customdata[0]:+.2f}%<br>Market Cap: $%{customdata[1]:.3s}<extra></extra>",
+            )
+            heatmap_fig.update_layout(
+                height=470,
+                margin=dict(l=4, r=4, t=4, b=4),
+                paper_bgcolor="#111111",
+                plot_bgcolor="#111111",
+                font=dict(color="white"),
+                coloraxis_showscale=False,
+            )
+            st.plotly_chart(heatmap_fig, use_container_width=True, config={"displaylogo": False})
+
+    if heatmap_period == "当日":
+        st.caption(
+            "当日口径：美股盘中按需走 Alpaca / Finnhub / Twelve Data；美股收盘后按最新交易日选取同源 "
+            "regular-session close / previous close，不使用盘后价格。"
+        )
+    else:
+        st.caption(
+            f"{heatmap_period} 口径：板块标题栏为板块市值加权研究指数回报，个股方块为该股票自身历史回报；"
+            "颜色范围采用对称稳健尺度，悬停与标签数值不截断。"
+        )
 
 
     # -----------------------------------------------------------------------------

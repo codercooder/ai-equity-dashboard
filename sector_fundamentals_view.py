@@ -359,7 +359,7 @@ MATRIX_METRIC_GROUPS = [
         ("P/E (TTM)", "pe_ttm", "x", "standard"),
         ("EV / EBITDA", "ev_ebitda", "x", "standard"),
         ("FCF Yield", "fcf_yield", "%", "standard"),
-        ("P/B", "p_book", "x", "universal_special"),
+        ("P/B", "p_book", "x", "all"),
         ("P/TBV", "p_tbv", "x", "financials"),
         ("P/NAV", "p_nav", "x", "real_estate"),
         ("P/FFO", "p_ffo_proxy", "x", "real_estate"),
@@ -375,7 +375,7 @@ MATRIX_METRIC_GROUPS = [
     ("盈利能力与资本回报", [
         ("ROIC", "roic", "%", "standard"),
         ("EBITDA Margin", "ebitda_margin", "%", "standard"),
-        ("ROE", "roe", "%", "universal_special"),
+        ("ROE", "roe", "%", "all"),
         ("ROA", "roa", "%", "financials"),
         ("Net Margin", "net_margin", "%", "financials"),
         ("ROTCE", "rotce", "%", "financials"),
@@ -405,8 +405,6 @@ def _metric_applies(scope: str, sector: str) -> bool:
         return sector == "Financials"
     if scope == "real_estate":
         return sector == "Real Estate"
-    if scope == "universal_special":
-        return sector in {"Real Estate", "Financials"}
     return False
 
 

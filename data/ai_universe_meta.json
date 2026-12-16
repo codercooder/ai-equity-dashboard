@@ -1,7 +1,7 @@
 {
   "stocks_as_of": "2026-12-15",
   "benchmarks_as_of": "2026-12-16",
-  "updated_at_utc": "2026-12-16T03:35:44Z",
+  "updated_at_utc": "2026-12-16T08:06:05Z",
   "price_source": "alpaca+yahoo_fallback",
   "finnhub_enabled": true,
   "tickers_count": 56,
@@ -28,7 +28,7 @@
       "eod_close": 327.68,
       "eod_prev_close": 332.67,
       "eod_date": "2026-12-15",
-      "eod_volume": 40136005.0
+      "eod_volume": 40154480.0
     },
     "AMAT": {
       "market_cap": 228369311551.48215,
@@ -51,7 +51,7 @@
       "eod_close": 290.13,
       "eod_prev_close": 297.27,
       "eod_date": "2026-12-15",
-      "eod_volume": 5676786.0
+      "eod_volume": 5684322.0
     },
     "AMD": {
       "market_cap": 681931890265.1989,
@@ -74,7 +74,7 @@
       "eod_close": 415.79,
       "eod_prev_close": 408.5,
       "eod_date": "2026-12-15",
-      "eod_volume": 23954639.0
+      "eod_volume": 24024239.0
     },
     "AMZN": {
       "market_cap": 2712691840548.894,
@@ -97,7 +97,7 @@
       "eod_close": 250.87,
       "eod_prev_close": 253.28,
       "eod_date": "2026-12-15",
-      "eod_volume": 37603325.0
+      "eod_volume": 37627133.0
     },
     "ANET": {
       "market_cap": 240652873004.0311,
@@ -120,7 +120,7 @@
       "eod_close": 190.48,
       "eod_prev_close": 189.23,
       "eod_date": "2026-12-15",
-      "eod_volume": 8821761.0
+      "eod_volume": 8825004.0
     },
     "ARM": {
       "market_cap": 162532993469.0,
@@ -143,7 +143,7 @@
       "eod_close": 156.44,
       "eod_prev_close": 151.9,
       "eod_date": "2026-12-15",
-      "eod_volume": 4494158.0
+      "eod_volume": 4506389.0
     },
     "AVGO": {
       "market_cap": 1670531754059.0178,
@@ -166,7 +166,7 @@
       "eod_close": 349.95,
       "eod_prev_close": 348.12,
       "eod_date": "2026-12-15",
-      "eod_volume": 32923492.0
+      "eod_volume": 32963106.0
     },
     "BE": {
       "market_cap": 52674191798.21658,
@@ -189,7 +189,7 @@
       "eod_close": 178.16,
       "eod_prev_close": 176.65,
       "eod_date": "2026-12-15",
-      "eod_volume": 6950991.0
+      "eod_volume": 6992522.0
     },
     "CEG": {
       "market_cap": 85187703852.1894,
@@ -212,7 +212,7 @@
       "eod_close": 242.28,
       "eod_prev_close": 235.7,
       "eod_date": "2026-12-15",
-      "eod_volume": 4757078.0
+      "eod_volume": 4757573.0
     },
     "COHR": {
       "market_cap": 49474049669.89219,
@@ -235,7 +235,7 @@
       "eod_close": 251.19,
       "eod_prev_close": 252.12,
       "eod_date": "2026-12-15",
-      "eod_volume": 5964470.0
+      "eod_volume": 5987182.0
     },
     "CRM": {
       "market_cap": 128235600000.0,
@@ -258,7 +258,7 @@
       "eod_close": 161.1,
       "eod_prev_close": 164.5,
       "eod_date": "2026-12-15",
-      "eod_volume": 10084566.0
+      "eod_volume": 10087416.0
     },
     "CRWD": {
       "market_cap": 238840748380.88876,
@@ -281,7 +281,7 @@
       "eod_close": 231.75,
       "eod_prev_close": 227.34,
       "eod_date": "2026-12-15",
-      "eod_volume": 8612424.0
+      "eod_volume": 8622973.0
     },
     "DDOG": {
       "market_cap": 67540448538.93557,
@@ -304,7 +304,7 @@
       "eod_close": 187.03,
       "eod_prev_close": 176.0,
       "eod_date": "2026-12-15",
-      "eod_volume": 6989749.0
+      "eod_volume": 6991547.0
     },
     "DELL": {
       "market_cap": 186012699221.42493,
@@ -327,7 +327,7 @@
       "eod_close": 298.3,
       "eod_prev_close": 298.61,
       "eod_date": "2026-12-15",
-      "eod_volume": 6108205.0
+      "eod_volume": 6126703.0
     },
     "DLR": {
       "market_cap": 62344321465.693565,
@@ -350,7 +350,7 @@
       "eod_close": 164.79,
       "eod_prev_close": 160.88,
       "eod_date": "2026-12-15",
-      "eod_volume": 3178854.0
+      "eod_volume": 3178908.0
     },
     "EQIX": {
       "market_cap": 100985902926.90547,
@@ -373,7 +373,7 @@
       "eod_close": 1020.18,
       "eod_prev_close": 978.43,
       "eod_date": "2026-12-15",
-      "eod_volume": 614407.0
+      "eod_volume": 614420.0
     },
     "ESTC": {
       "market_cap": 8146245516.807692,
@@ -419,7 +419,7 @@
       "eod_close": 306.34,
       "eod_prev_close": 317.45,
       "eod_date": "2026-12-15",
-      "eod_volume": 3700107.0
+      "eod_volume": 3701878.0
     },
     "GE": {
       "market_cap": 340127781200.8166,
@@ -442,7 +442,7 @@
       "eod_close": 329.15,
       "eod_prev_close": 338.4,
       "eod_date": "2026-12-15",
-      "eod_volume": 5699759.0
+      "eod_volume": 5699925.0
     },
     "GEV": {
       "market_cap": 186904359340.098,
@@ -465,7 +465,7 @@
       "eod_close": 706.16,
       "eod_prev_close": 703.58,
       "eod_date": "2026-12-15",
-      "eod_volume": 3021522.0
+      "eod_volume": 3024229.0
     },
     "GOOGL": {
       "market_cap": 3228035580000.0,
@@ -488,7 +488,7 @@
       "eod_close": 262.57,
       "eod_prev_close": 266.59,
       "eod_date": "2026-12-15",
-      "eod_volume": 30053678.0
+      "eod_volume": 30136339.0
     },
     "GTLB": {
       "market_cap": 8007345120.857415,
@@ -497,7 +497,7 @@
       "trailing_pe": null,
       "forward_pe": 54.9771,
       "trailing_ps": 7.2503,
-      "forward_ps": 6.9168,
+      "forward_ps": 6.9185,
       "fy1_eps_yoy": -0.049,
       "fy2_eps_yoy": 0.0873,
       "revenue_yoy": 0.2131,
@@ -511,7 +511,7 @@
       "eod_close": 48.15,
       "eod_prev_close": 47.41,
       "eod_date": "2026-12-15",
-      "eod_volume": 3302964.0
+      "eod_volume": 3308132.0
     },
     "HPE": {
       "market_cap": 56114241032.82413,
@@ -534,7 +534,7 @@
       "eod_close": 42.64,
       "eod_prev_close": 41.45,
       "eod_date": "2026-12-15",
-      "eod_volume": 17410195.0
+      "eod_volume": 17414861.0
     },
     "INTC": {
       "market_cap": 272765803210.22134,
@@ -557,7 +557,7 @@
       "eod_close": 51.32,
       "eod_prev_close": 51.86,
       "eod_date": "2026-12-15",
-      "eod_volume": 91827578.0
+      "eod_volume": 92150801.0
     },
     "ISRG": {
       "market_cap": 139277977217.59192,
@@ -566,9 +566,9 @@
       "trailing_pe": 48.1014,
       "forward_pe": 35.2821,
       "trailing_ps": 12.2858,
-      "forward_ps": 11.6752,
+      "forward_ps": 11.6753,
       "fy1_eps_yoy": 0.2606,
-      "fy2_eps_yoy": 0.1081,
+      "fy2_eps_yoy": 0.1076,
       "revenue_yoy": 0.217,
       "gross_margin": 0.6719,
       "operating_margin": 0.3225,
@@ -580,7 +580,7 @@
       "eod_close": 401.79,
       "eod_prev_close": 410.35,
       "eod_date": "2026-12-15",
-      "eod_volume": 1705404.0
+      "eod_volume": 1705443.0
     },
     "JPM": {
       "market_cap": 771215579891.2542,
@@ -603,7 +603,7 @@
       "eod_close": 290.41,
       "eod_prev_close": 294.09,
       "eod_date": "2026-12-15",
-      "eod_volume": 14331587.0
+      "eod_volume": 14334192.0
     },
     "KLAC": {
       "market_cap": 172916144314.82065,
@@ -626,7 +626,7 @@
       "eod_close": 132.71,
       "eod_prev_close": 135.3,
       "eod_date": "2026-12-15",
-      "eod_volume": 11229932.0
+      "eod_volume": 11232931.0
     },
     "LITE": {
       "market_cap": 53084893087.08572,
@@ -649,7 +649,7 @@
       "eod_close": 585.28,
       "eod_prev_close": 575.05,
       "eod_date": "2026-12-15",
-      "eod_volume": 3939109.0
+      "eod_volume": 3948463.0
     },
     "LLY": {
       "market_cap": 1267635043320.8367,
@@ -672,7 +672,7 @@
       "eod_close": 1347.48,
       "eod_prev_close": 1363.35,
       "eod_date": "2026-12-15",
-      "eod_volume": 2513182.0
+      "eod_volume": 2513917.0
     },
     "LRCX": {
       "market_cap": 213945527417.34253,
@@ -695,7 +695,7 @@
       "eod_close": 171.27,
       "eod_prev_close": 174.49,
       "eod_date": "2026-12-15",
-      "eod_volume": 9959533.0
+      "eod_volume": 9973429.0
     },
     "MA": {
       "market_cap": 557448189667.6342,
@@ -718,7 +718,7 @@
       "eod_close": 639.88,
       "eod_prev_close": 656.65,
       "eod_date": "2026-12-15",
-      "eod_volume": 2998344.0
+      "eod_volume": 2998461.0
     },
     "MBLY": {
       "market_cap": 3779013723.513772,
@@ -741,7 +741,7 @@
       "eod_close": 4.445,
       "eod_prev_close": 4.72,
       "eod_date": "2026-12-15",
-      "eod_volume": 6252380.0
+      "eod_volume": 6254103.0
     },
     "MDB": {
       "market_cap": 20840548190.52112,
@@ -764,7 +764,7 @@
       "eod_close": 258.86,
       "eod_prev_close": 257.37,
       "eod_date": "2026-12-15",
-      "eod_volume": 1852606.0
+      "eod_volume": 1853876.0
     },
     "META": {
       "market_cap": 1681290903380.696,
@@ -787,7 +787,7 @@
       "eod_close": 657.72,
       "eod_prev_close": 659.14,
       "eod_date": "2026-12-15",
-      "eod_volume": 11966824.0
+      "eod_volume": 11982932.0
     },
     "MRVL": {
       "market_cap": 130992308943.18568,
@@ -810,7 +810,7 @@
       "eod_close": 149.16,
       "eod_prev_close": 147.51,
       "eod_date": "2026-12-15",
-      "eod_volume": 19806850.0
+      "eod_volume": 19861164.0
     },
     "MSFT": {
       "market_cap": 3135933362059.375,
@@ -833,7 +833,7 @@
       "eod_close": 422.28,
       "eod_prev_close": 428.19,
       "eod_date": "2026-12-15",
-      "eod_volume": 31172083.0
+      "eod_volume": 31189374.0
     },
     "MU": {
       "market_cap": 952067278696.114,
@@ -844,7 +844,7 @@
       "trailing_ps": 7.3322,
       "forward_ps": 3.4532,
       "fy1_eps_yoy": 1.3179,
-      "fy2_eps_yoy": 0.1638,
+      "fy2_eps_yoy": 0.1641,
       "revenue_yoy": 3.7927,
       "gross_margin": 0.8072,
       "operating_margin": 0.7459,
@@ -856,7 +856,7 @@
       "eod_close": 743.26,
       "eod_prev_close": 739.65,
       "eod_date": "2026-12-15",
-      "eod_volume": 42646295.0
+      "eod_volume": 42826012.0
     },
     "NOW": {
       "market_cap": 80206257803.46722,
@@ -879,7 +879,7 @@
       "eod_close": 77.27,
       "eod_prev_close": 77.99,
       "eod_date": "2026-12-15",
-      "eod_volume": 15673751.0
+      "eod_volume": 15680647.0
     },
     "NRG": {
       "market_cap": 21199548286.256584,
@@ -902,7 +902,7 @@
       "eod_close": 100.94,
       "eod_prev_close": 99.85,
       "eod_date": "2026-12-15",
-      "eod_volume": 3333200.0
+      "eod_volume": 3333202.0
     },
     "NVDA": {
       "market_cap": 2861280063571.784,
@@ -925,7 +925,7 @@
       "eod_close": 119.22,
       "eod_prev_close": 123.62,
       "eod_date": "2026-12-15",
-      "eod_volume": 306996209.0
+      "eod_volume": 308755462.0
     },
     "ORCL": {
       "market_cap": 344445800059.7307,
@@ -934,9 +934,9 @@
       "trailing_pe": 16.2071,
       "forward_pe": 14.0072,
       "trailing_ps": 4.2721,
-      "forward_ps": 3.7936,
-      "fy1_eps_yoy": 0.072,
-      "fy2_eps_yoy": 0.3323,
+      "forward_ps": 3.783,
+      "fy1_eps_yoy": 0.0729,
+      "fy2_eps_yoy": 0.3266,
       "revenue_yoy": 0.2961,
       "gross_margin": 0.6396,
       "operating_margin": 0.3423,
@@ -948,7 +948,7 @@
       "eod_close": 108.32,
       "eod_prev_close": 98.6,
       "eod_date": "2026-12-15",
-      "eod_volume": 98494775.0
+      "eod_volume": 98704749.0
     },
     "PANW": {
       "market_cap": 360944444097.6374,
@@ -971,7 +971,7 @@
       "eod_close": 439.64,
       "eod_prev_close": 430.13,
       "eod_date": "2026-12-15",
-      "eod_volume": 6092659.0
+      "eod_volume": 6097270.0
     },
     "PLTR": {
       "market_cap": 428794141982.7864,
@@ -994,7 +994,7 @@
       "eod_close": 177.96,
       "eod_prev_close": 175.89,
       "eod_date": "2026-12-15",
-      "eod_volume": 12807230.0
+      "eod_volume": 12823774.0
     },
     "QCOM": {
       "market_cap": 156198606426.6625,
@@ -1017,10 +1017,10 @@
       "eod_close": 145.98,
       "eod_prev_close": 148.35,
       "eod_date": "2026-12-15",
-      "eod_volume": 7832941.0
+      "eod_volume": 7839549.0
     },
     "SKHY": {
-      "market_cap": 621299413425.3324,
+      "market_cap": 622349121365.1182,
       "market_cap_currency": "USD",
       "profile_currency": "KRW",
       "trailing_pe": 4.4459,
@@ -1040,7 +1040,7 @@
       "eod_close": 117.46,
       "eod_prev_close": 124.14,
       "eod_date": "2026-12-15",
-      "eod_volume": 19351276.0
+      "eod_volume": 19523036.0
     },
     "SMCI": {
       "market_cap": 13903105437.236322,
@@ -1063,7 +1063,7 @@
       "eod_close": 21.09,
       "eod_prev_close": 21.2,
       "eod_date": "2026-12-15",
-      "eod_volume": 22621120.0
+      "eod_volume": 22703562.0
     },
     "SNDK": {
       "market_cap": 93626390575.80336,
@@ -1086,7 +1086,7 @@
       "eod_close": 82.25,
       "eod_prev_close": 86.2,
       "eod_date": "2026-12-15",
-      "eod_volume": 97225762.0
+      "eod_volume": 97934729.0
     },
     "SNOW": {
       "market_cap": 100423471645.6964,
@@ -1109,7 +1109,7 @@
       "eod_close": 281.93,
       "eod_prev_close": 278.1,
       "eod_date": "2026-12-15",
-      "eod_volume": 4326896.0
+      "eod_volume": 4328005.0
     },
     "TER": {
       "market_cap": 34022706607.965824,
@@ -1132,7 +1132,7 @@
       "eod_close": 217.92,
       "eod_prev_close": 220.03,
       "eod_date": "2026-12-15",
-      "eod_volume": 2372886.0
+      "eod_volume": 2376220.0
     },
     "TSLA": {
       "market_cap": 1447420974419.727,
@@ -1141,9 +1141,9 @@
       "trailing_pe": 445.0781,
       "forward_pe": 196.3398,
       "trailing_ps": 13.8375,
-      "forward_ps": 13.5153,
-      "fy1_eps_yoy": 0.0406,
-      "fy2_eps_yoy": 0.2533,
+      "forward_ps": 13.5062,
+      "fy1_eps_yoy": 0.0425,
+      "fy2_eps_yoy": 0.253,
       "revenue_yoy": -0.0017,
       "gross_margin": 0.1929,
       "operating_margin": 0.035,
@@ -1155,10 +1155,10 @@
       "eod_close": 366.18,
       "eod_prev_close": 362.57,
       "eod_date": "2026-12-15",
-      "eod_volume": 31490579.0
+      "eod_volume": 31550656.0
     },
     "TSM": {
-      "market_cap": 1605209996907.2673,
+      "market_cap": 1607442760737.2993,
       "market_cap_currency": "USD",
       "profile_currency": "TWD",
       "trailing_pe": 20.8652,
@@ -1166,7 +1166,7 @@
       "trailing_ps": 10.7509,
       "forward_ps": 9.5106,
       "fy1_eps_yoy": 0.6436,
-      "fy2_eps_yoy": 0.3377,
+      "fy2_eps_yoy": 0.3382,
       "revenue_yoy": 0.5095,
       "gross_margin": 0.6585,
       "operating_margin": 0.5798,
@@ -1178,7 +1178,7 @@
       "eod_close": 317.41,
       "eod_prev_close": 323.2,
       "eod_date": "2026-12-15",
-      "eod_volume": 11496670.0
+      "eod_volume": 11537462.0
     },
     "V": {
       "market_cap": 768738890000.0,
@@ -1201,7 +1201,7 @@
       "eod_close": 417.06,
       "eod_prev_close": 428.69,
       "eod_date": "2026-12-15",
-      "eod_volume": 9645663.0
+      "eod_volume": 9646042.0
     },
     "VRT": {
       "market_cap": 89526550000.0,
@@ -1224,7 +1224,7 @@
       "eod_close": 168.22,
       "eod_prev_close": 170.58,
       "eod_date": "2026-12-15",
-      "eod_volume": 4787130.0
+      "eod_volume": 4791839.0
     },
     "VST": {
       "market_cap": 46441840000.0,
@@ -1233,9 +1233,9 @@
       "trailing_pe": 15.2704,
       "forward_pe": 13.652,
       "trailing_ps": 2.0465,
-      "forward_ps": 2.0681,
-      "fy1_eps_yoy": 3.1822,
-      "fy2_eps_yoy": 0.1253,
+      "forward_ps": 2.0971,
+      "fy1_eps_yoy": 3.2109,
+      "fy2_eps_yoy": 0.1266,
       "revenue_yoy": 0.2541,
       "gross_margin": 0.417,
       "operating_margin": 0.2288,
@@ -1247,7 +1247,7 @@
       "eod_close": 129.42,
       "eod_prev_close": 127.6,
       "eod_date": "2026-12-15",
-      "eod_volume": 3985436.0
+      "eod_volume": 3986569.0
     },
     "WDC": {
       "market_cap": 137043489999.99998,
@@ -1270,7 +1270,7 @@
       "eod_close": 313.16,
       "eod_prev_close": 315.35,
       "eod_date": "2026-12-15",
-      "eod_volume": 8043269.0
+      "eod_volume": 8050008.0
     },
     "ZS": {
       "market_cap": 38779300000.0,
@@ -1293,7 +1293,7 @@
       "eod_close": 258.48,
       "eod_prev_close": 253.71,
       "eod_date": "2026-12-15",
-      "eod_volume": 1446133.0
+      "eod_volume": 1446644.0
     }
   }
 }

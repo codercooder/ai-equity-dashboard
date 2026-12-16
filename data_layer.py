@@ -1545,6 +1545,27 @@ def valuation_history(ticker: str) -> pd.DataFrame:
         except Exception:
             pass
 
+    # Supplement sparse Trailing P/E anchors using reported quarterly TTM EPS
+    # (already persisted offline for 56/56 tickers) so every profitable company
+    # gets a full multi-year Trailing P/E curve and 5-year mean line.
+    if len(anchors_map["Trailing P/E"]) < 4:
+        try:
+            eh = eps_history(ticker)
+            if eh is not None and not eh.empty and "TTM EPS" in eh.columns:
+                ttm_eps = pd.to_numeric(eh["TTM EPS"], errors="coerce").dropna()
+                for dt_e, eps_val in ttm_eps.items():
+                    if not np.isfinite(eps_val) or eps_val <= 0:
+                        continue
+                    norm_e = pd.Timestamp(dt_e).tz_localize(None).normalize()
+                    elig = close.loc[close.index <= norm_e]
+                    if elig.empty:
+                        continue
+                    pe_est = float(elig.iloc[-1]) / float(eps_val)
+                    if 0 < pe_est <= 500.0 and norm_e not in anchors_map["Trailing P/E"]:
+                        anchors_map["Trailing P/E"][norm_e] = pe_est
+        except Exception:
+            pass
+
     result = pd.DataFrame(index=close.index, columns=cols, dtype=float)
 
     for measure, cap_v in (

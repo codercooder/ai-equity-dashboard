@@ -304,18 +304,18 @@ def fetch_fx_rates_to_usd(currencies: set[str]) -> dict[str, float]:
 
 
 def _finnhub_get_json(path: str, params: dict[str, Any]) -> dict[str, Any]:
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             r = requests.get(f"{FINNHUB_BASE}{path}", params=params, timeout=10)
             if r.status_code == 429:
-                time.sleep(2.0 * (attempt + 1))
+                time.sleep(4.0 * (attempt + 1))
                 continue
             if r.ok:
                 payload = r.json()
                 return payload if isinstance(payload, dict) else {}
             return {}
         except Exception:
-            if attempt < 2:
+            if attempt < 3:
                 time.sleep(0.5)
     return {}
 

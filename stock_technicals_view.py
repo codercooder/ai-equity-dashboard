@@ -53,7 +53,8 @@ def resample_ohlcv(ohlcv: pd.DataFrame, frequency: str) -> pd.DataFrame:
         df.index = df.index.tz_localize(None)
     except TypeError:
         df.index = df.index.tz_convert(None)
-    df = df.sort_index()
+    df.index = df.index.normalize()
+    df = df[~df.index.duplicated(keep="last")].sort_index()
 
     if frequency == "Daily":
         return df
@@ -72,6 +73,31 @@ def resample_ohlcv(ohlcv: pd.DataFrame, frequency: str) -> pd.DataFrame:
     except ValueError:
         res = df.resample("M" if rule == "ME" else rule).agg(agg)
     return res.dropna(subset=["Open", "High", "Low", "Close"], how="any")
+
+
+def _daily_rangebreaks(index: pd.DatetimeIndex) -> list[dict]:
+    """Build Plotly rangebreaks removing all weekends and weekday US market holidays."""
+    if index is None or len(index) < 2:
+        return []
+    norm = pd.DatetimeIndex(index).normalize()
+    trading_days = set(norm)
+    all_weekdays = pd.bdate_range(norm.min(), norm.max())
+    holidays = [d.strftime("%Y-%m-%d") for d in all_weekdays if d not in trading_days]
+    breaks: list[dict] = [dict(bounds=["sat", "mon"])]
+    if holidays:
+        breaks.append(dict(values=holidays))
+    return breaks
+
+
+def _snap_to_trading_day(dt: pd.Timestamp, index: pd.DatetimeIndex) -> pd.Timestamp | None:
+    """Snap a calendar event date to the nearest trading bar in ``index``."""
+    if index is None or len(index) == 0:
+        return None
+    norm_dt = pd.Timestamp(dt).tz_localize(None).normalize()
+    pos = int(index.searchsorted(norm_dt))
+    if pos >= len(index):
+        return pd.Timestamp(index[-1])
+    return pd.Timestamp(index[pos])
 
 
 def compute_technicals(
@@ -687,10 +713,13 @@ def render_synchronized_stock_technicals(
                 ed = pd.to_datetime(raw_ed, errors="coerce")
                 if pd.isna(ed):
                     continue
-                ed = pd.Timestamp(ed).tz_localize(None)
+                ed = pd.Timestamp(ed).tz_localize(None).normalize()
                 if x_min <= ed <= x_max:
+                    snapped = _snap_to_trading_day(ed, visible.index)
+                    if snapped is None:
+                        continue
                     fig.add_vline(
-                        x=ed.strftime("%Y-%m-%d"),
+                        x=snapped.strftime("%Y-%m-%d"),
                         row=r_price,
                         col=1,
                         line_width=1.0,
@@ -699,7 +728,7 @@ def render_synchronized_stock_technicals(
                     )
                     q_eps = eps_df["Quarterly EPS"].iloc[idx_i] if "Quarterly EPS" in eps_df.columns else np.nan
                     eps_txt = f" (EPS ${float(q_eps):.2f})" if pd.notna(q_eps) else ""
-                    event_x.append(ed)
+                    event_x.append(snapped)
                     event_y.append(y_top)
                     event_tips.append(f"财报披露{eps_txt}")
 
@@ -709,17 +738,20 @@ def render_synchronized_stock_technicals(
             ed = pd.to_datetime(ev.get("date"), errors="coerce")
             if pd.isna(ed):
                 continue
-            ed = pd.Timestamp(ed).tz_localize(None)
+            ed = pd.Timestamp(ed).tz_localize(None).normalize()
             if x_min <= ed <= x_max:
+                snapped = _snap_to_trading_day(ed, visible.index)
+                if snapped is None:
+                    continue
                 fig.add_vline(
-                    x=ed.strftime("%Y-%m-%d"),
+                    x=snapped.strftime("%Y-%m-%d"),
                     row=r_price,
                     col=1,
                     line_width=1.0,
                     line_dash="dot",
                     line_color="rgba(148, 163, 184, 0.48)",
                 )
-                event_x.append(ed)
+                event_x.append(snapped)
                 event_y.append(y_top)
                 event_tips.append(str(ev.get("label") or "重要事件"))
 
@@ -867,7 +899,7 @@ def render_synchronized_stock_technicals(
         font=dict(size=11.5),
     )
 
-    fig.update_xaxes(
+    xaxis_kwargs: dict = dict(
         showgrid=True,
         gridcolor="rgba(148, 163, 184, 0.08)",
         zeroline=False,
@@ -881,6 +913,12 @@ def render_synchronized_stock_technicals(
         spikecolor="rgba(148, 163, 184, 0.72)",
         rangeslider_visible=False,
     )
+    if frequency == "Daily":
+        daily_breaks = _daily_rangebreaks(full_tech.index)
+        if daily_breaks:
+            xaxis_kwargs["rangebreaks"] = daily_breaks
+
+    fig.update_xaxes(**xaxis_kwargs)
     fig.update_yaxes(
         side="right",
         showgrid=True,

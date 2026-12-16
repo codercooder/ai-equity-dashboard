@@ -37,6 +37,7 @@ EOD_BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
 EOD_META_PATH = DATA_DIR / "ai_universe_meta.json"
 EOD_VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
 EOD_VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
+EOD_EPS_REVISION_PATH = DATA_DIR / "ai_eps_revision_snapshots.csv"
 
 ALPACA_DATA_BASE = "https://data.alpaca.markets/v2"
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -179,6 +180,16 @@ def load_eod_store() -> dict:
         except Exception:
             val_daily = pd.DataFrame()
 
+    eps_rev = pd.DataFrame()
+    if EOD_EPS_REVISION_PATH.exists():
+        try:
+            eps_rev = pd.read_csv(EOD_EPS_REVISION_PATH)
+            if "as_of" in eps_rev.columns:
+                eps_rev["as_of"] = pd.to_datetime(eps_rev["as_of"], errors="coerce").dt.tz_localize(None)
+                eps_rev = eps_rev.dropna(subset=["as_of"])
+        except Exception:
+            eps_rev = pd.DataFrame()
+
     return {
         "stocks_adj": _read_eod_csv(EOD_STOCKS_ADJ_PATH),
         "stocks_reg": _read_eod_csv(EOD_STOCKS_REG_PATH),
@@ -187,6 +198,7 @@ def load_eod_store() -> dict:
         "meta": meta if isinstance(meta, dict) else {},
         "val_anchors": val_anchors if isinstance(val_anchors, dict) else {},
         "val_daily": val_daily,
+        "eps_rev": eps_rev,
     }
 
 
@@ -1195,6 +1207,7 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
         "Capex/CFO",
         "FCF Margin",
         "Gross Debt",
+        "Net Debt",
         "Gross Debt/Assets",
         "Net Debt/EBITDA",
     ]
@@ -1339,6 +1352,7 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
         assets = _nearest(annual["assets"], dt)
         fcf = cfo - capex if np.isfinite(cfo) and np.isfinite(capex) else np.nan
 
+        net_debt = (debt - (cash if np.isfinite(cash) else 0.0)) if np.isfinite(debt) else np.nan
         rows.append({
             "Period": str(dt.year),
             "As Of": dt,
@@ -1349,11 +1363,9 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
             "Capex/CFO": _safe_div(capex, cfo),
             "FCF Margin": _safe_div(fcf, revenue),
             "Gross Debt": debt,
+            "Net Debt": net_debt,
             "Gross Debt/Assets": _safe_div(debt, assets),
-            "Net Debt/EBITDA": _safe_div(
-                debt - (cash if np.isfinite(cash) else 0.0),
-                ebitda,
-            ),
+            "Net Debt/EBITDA": _safe_div(net_debt, ebitda),
         })
 
     # Add a current TTM point only when four quarters are available and the
@@ -1386,6 +1398,7 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
         cash = _latest(quarterly["cash"])
         assets = _latest(quarterly["assets"])
         fcf_ttm = cfo_ttm - capex_ttm if np.isfinite(capex_ttm) else np.nan
+        net_debt_ttm = (debt - (cash if np.isfinite(cash) else 0.0)) if np.isfinite(debt) else np.nan
         rows.append({
             "Period": "TTM",
             "As Of": pd.Timestamp(q_asof).tz_localize(None),
@@ -1396,11 +1409,9 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
             "Capex/CFO": _safe_div(capex_ttm, cfo_ttm),
             "FCF Margin": _safe_div(fcf_ttm, revenue_ttm),
             "Gross Debt": debt,
+            "Net Debt": net_debt_ttm,
             "Gross Debt/Assets": _safe_div(debt, assets),
-            "Net Debt/EBITDA": _safe_div(
-                debt - (cash if np.isfinite(cash) else 0.0),
-                ebitda_ttm,
-            ),
+            "Net Debt/EBITDA": _safe_div(net_debt_ttm, ebitda_ttm),
         })
 
     if not rows:
@@ -1704,53 +1715,146 @@ def eps_history(ticker: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
 def eps_revision_trend(ticker: str) -> pd.DataFrame:
-    """Consensus annual EPS trend for the current and next fiscal year.
-
-    Yahoo/yfinance exposes point-in-time analyst consensus at Current, 7, 30,
-    60 and 90 days ago.  This is not a full historical time series, but it is
-    a useful clean snapshot of recent estimate momentum.
-    """
+    """Consensus annual EPS trend (FY1 & FY2) combining persisted daily snapshots + live Yahoo eps_trend."""
     columns = ["FY1 EPS", "FY2 EPS"]
+    frames: list[pd.DataFrame] = []
+
+    # 1. Persisted daily EPS consensus snapshots (grows over time via GitHub Actions)
+    eps_rev_store = load_eod_store().get("eps_rev")
+    if isinstance(eps_rev_store, pd.DataFrame) and not eps_rev_store.empty and "ticker" in eps_rev_store.columns:
+        sub = eps_rev_store[eps_rev_store["ticker"] == ticker].copy()
+        if not sub.empty:
+            sub = sub.rename(columns={"as_of": "Date", "fy1_eps": "FY1 EPS", "fy2_eps": "FY2 EPS"})
+            sub["Date"] = pd.to_datetime(sub["Date"], errors="coerce").dt.tz_localize(None).dt.normalize()
+            sub = sub.dropna(subset=["Date"]).set_index("Date")
+            for c in columns:
+                sub[c] = pd.to_numeric(sub[c], errors="coerce") if c in sub.columns else np.nan
+            frames.append(sub[columns])
+
+    # 2. Live Yahoo point-in-time consensus (90/60/30/7d ago + current)
     try:
         trend = yf.Ticker(ticker).get_eps_trend()
     except Exception:
         trend = None
 
-    if trend is None or trend.empty:
+    if trend is not None and not trend.empty:
+        annual_rows = {"0y": "FY1 EPS", "+1y": "FY2 EPS"}
+        available = {k: v for k, v in annual_rows.items() if k in trend.index}
+        if available:
+            offsets = [
+                ("90daysAgo", 90),
+                ("60daysAgo", 60),
+                ("30daysAgo", 30),
+                ("7daysAgo", 7),
+                ("current", 0),
+            ]
+            today = pd.Timestamp.today().normalize()
+            rows = []
+            for field, days in offsets:
+                row = {"Date": today - pd.Timedelta(days=days)}
+                for src_row, label in available.items():
+                    value = trend.loc[src_row, field] if field in trend.columns else np.nan
+                    try:
+                        value = float(value)
+                        row[label] = value if np.isfinite(value) else np.nan
+                    except Exception:
+                        row[label] = np.nan
+                rows.append(row)
+            live_df = pd.DataFrame(rows).set_index("Date")
+            for c in columns:
+                if c not in live_df.columns:
+                    live_df[c] = np.nan
+            frames.append(live_df[columns])
+
+    if not frames:
         return pd.DataFrame(columns=columns)
 
-    # yfinance row labels: 0q, +1q, 0y, +1y.  Annual rows are the most useful
-    # for cross-company valuation and medium-term earnings revision analysis.
-    annual_rows = {"0y": "FY1 EPS", "+1y": "FY2 EPS"}
-    available = {k: v for k, v in annual_rows.items() if k in trend.index}
-    if not available:
-        return pd.DataFrame(columns=columns)
+    merged = pd.concat(frames).sort_index()
+    merged = merged[~merged.index.duplicated(keep="last")]
+    return merged[columns].dropna(how="all")
 
-    offsets = [
-        ("90daysAgo", 90),
-        ("60daysAgo", 60),
-        ("30daysAgo", 30),
-        ("7daysAgo", 7),
-        ("current", 0),
-    ]
-    today = pd.Timestamp.today().normalize()
-    rows = []
-    for field, days in offsets:
-        row = {"Date": today - pd.Timedelta(days=days)}
-        for src_row, label in available.items():
-            value = trend.loc[src_row, field] if field in trend.columns else np.nan
+
+@st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
+def eps_consensus_context(ticker: str) -> dict:
+    """Return FY0 base EPS, analyst revision counts (Yahoo), and rating summary (Finnhub)."""
+    out: dict = {
+        "fy0_eps": None,
+        "fy1_analysts": None,
+        "fy2_analysts": None,
+        "fy1_up30": None,
+        "fy1_down30": None,
+        "fy2_up30": None,
+        "fy2_down30": None,
+        "finnhub_rec": None,
+    }
+
+    # Check offline snapshot first for fy0_eps
+    eps_rev_store = load_eod_store().get("eps_rev")
+    if isinstance(eps_rev_store, pd.DataFrame) and not eps_rev_store.empty and "ticker" in eps_rev_store.columns:
+        sub = eps_rev_store[eps_rev_store["ticker"] == ticker].dropna(subset=["fy0_eps"]) if "fy0_eps" in eps_rev_store.columns else pd.DataFrame()
+        if not sub.empty:
             try:
-                value = float(value)
-                row[label] = value if np.isfinite(value) else np.nan
+                v = float(sub.sort_values("as_of")["fy0_eps"].iloc[-1])
+                if np.isfinite(v):
+                    out["fy0_eps"] = v
             except Exception:
-                row[label] = np.nan
-        rows.append(row)
+                pass
 
-    out = pd.DataFrame(rows).set_index("Date").sort_index()
-    for col in columns:
-        if col not in out.columns:
-            out[col] = np.nan
-    return out[columns].dropna(how="all")
+    try:
+        obj = yf.Ticker(ticker)
+        ee = obj.earnings_estimate
+        if isinstance(ee, pd.DataFrame) and not ee.empty:
+            if "0y" in ee.index:
+                if "yearAgoEps" in ee.columns and pd.notna(ee.loc["0y", "yearAgoEps"]):
+                    v = float(ee.loc["0y", "yearAgoEps"])
+                    if np.isfinite(v):
+                        out["fy0_eps"] = v
+                if "numberOfAnalysts" in ee.columns and pd.notna(ee.loc["0y", "numberOfAnalysts"]):
+                    out["fy1_analysts"] = int(float(ee.loc["0y", "numberOfAnalysts"]))
+            if "+1y" in ee.index and "numberOfAnalysts" in ee.columns and pd.notna(ee.loc["+1y", "numberOfAnalysts"]):
+                out["fy2_analysts"] = int(float(ee.loc["+1y", "numberOfAnalysts"]))
+    except Exception:
+        pass
+
+    try:
+        revs = yf.Ticker(ticker).get_eps_revisions()
+        if isinstance(revs, pd.DataFrame) and not revs.empty:
+            for y_row, prefix in (("0y", "fy1"), ("+1y", "fy2")):
+                if y_row in revs.index:
+                    if "upLast30days" in revs.columns and pd.notna(revs.loc[y_row, "upLast30days"]):
+                        out[f"{prefix}_up30"] = int(float(revs.loc[y_row, "upLast30days"]))
+                    if "downLast30days" in revs.columns and pd.notna(revs.loc[y_row, "downLast30days"]):
+                        out[f"{prefix}_down30"] = int(float(revs.loc[y_row, "downLast30days"]))
+    except Exception:
+        pass
+
+    # Enrich with Finnhub free analyst recommendation trends (/stock/recommendation)
+    if finnhub_enabled() and _is_us_equity_symbol(ticker):
+        try:
+            r = requests.get(
+                f"{FINNHUB_BASE}/stock/recommendation",
+                params={"symbol": ticker, "token": _finnhub_key()},
+                timeout=8,
+            )
+            if r.ok:
+                arr = r.json()
+                if isinstance(arr, list) and arr:
+                    latest_rec = arr[0]
+                    if isinstance(latest_rec, dict):
+                        buy = int(latest_rec.get("strongBuy", 0) or 0) + int(latest_rec.get("buy", 0) or 0)
+                        hold = int(latest_rec.get("hold", 0) or 0)
+                        sell = int(latest_rec.get("sell", 0) or 0) + int(latest_rec.get("strongSell", 0) or 0)
+                        if buy + hold + sell > 0:
+                            out["finnhub_rec"] = {
+                                "period": latest_rec.get("period"),
+                                "buy": buy,
+                                "hold": hold,
+                                "sell": sell,
+                            }
+        except Exception:
+            pass
+
+    return out
 
 
 @st.cache_data(ttl=60 * 30, show_spinner=False)
@@ -2278,6 +2382,7 @@ def clear_single_stock_caches() -> None:
         eps_history,
         _earnings_dates,
         eps_revision_trend,
+        eps_consensus_context,
         company_event_snapshot,
         cashflow_leverage_history,
     ):

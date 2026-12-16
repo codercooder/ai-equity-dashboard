@@ -30,6 +30,7 @@ META_PATH = DATA_DIR / "ai_universe_meta.json"
 SNAPSHOTS_PATH = DATA_DIR / "ai_universe_snapshots.csv"
 VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
 VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
+EPS_REVISION_PATH = DATA_DIR / "ai_eps_revision_snapshots.csv"
 
 HISTORY_START = "2020-06-01"
 BENCHMARK_TICKERS = [
@@ -609,8 +610,36 @@ def fetch_ticker_fundamentals(
                         earnings_fresh.append((dt_p.date().isoformat(), rep_val))
         except Exception:
             pass
+
+        # Harvest FY1/FY2 EPS consensus revision points + FY0 base EPS
+        eps_rev_rows: list[dict[str, Any]] = []
+        try:
+            fy0_val = None
+            ee = obj.earnings_estimate
+            if isinstance(ee, pd.DataFrame) and not ee.empty and "0y" in ee.index and "yearAgoEps" in ee.columns:
+                fy0_val = _finite(ee.loc["0y", "yearAgoEps"])
+            etrend = obj.get_eps_trend()
+            if isinstance(etrend, pd.DataFrame) and not etrend.empty:
+                today_d = datetime.now(timezone.utc).date()
+                for col_k, days_ago in (("90daysAgo", 90), ("60daysAgo", 60), ("30daysAgo", 30), ("7daysAgo", 7), ("current", 0)):
+                    if col_k not in etrend.columns:
+                        continue
+                    fy1_v = _finite(etrend.loc["0y", col_k]) if "0y" in etrend.index else None
+                    fy2_v = _finite(etrend.loc["+1y", col_k]) if "+1y" in etrend.index else None
+                    if fy1_v is not None or fy2_v is not None:
+                        eps_rev_rows.append(
+                            {
+                                "as_of": (today_d - timedelta(days=days_ago)).isoformat(),
+                                "ticker": ticker,
+                                "fy0_eps": round(float(fy0_val), 4) if fy0_val is not None else None,
+                                "fy1_eps": round(float(fy1_v), 4) if fy1_v is not None else None,
+                                "fy2_eps": round(float(fy2_v), 4) if fy2_v is not None else None,
+                            }
+                        )
+        except Exception:
+            eps_rev_rows = []
     except Exception:
-        pass
+        eps_rev_rows = []
 
     # Fallback to Finnhub /stock/earnings if Yahoo earnings dates were unavailable
     if not earnings_fresh and finnhub_key:
@@ -654,6 +683,7 @@ def fetch_ticker_fundamentals(
         "pe_fwd": _merge_anchor_pairs(prior_a.get("pe_fwd"), pe_fwd_fresh, max_val=1000.0),
         "ps_ttm": _merge_anchor_pairs(prior_a.get("ps_ttm"), ps_ttm_fresh, max_val=300.0),
         "earnings_dates": _merge_earnings_dates(prior_a.get("earnings_dates"), earnings_fresh),
+        "_eps_rev_rows": eps_rev_rows,
     }
     return ticker, meta_rec, anchor_rec
 
@@ -880,6 +910,13 @@ def main() -> int:
     _save_frame(final_bench, BENCHMARKS_PATH)
     snap_count = _upsert_universe_snapshots(final_adj, final_reg, tickers_meta)
 
+    # Extract EPS consensus revision rows before writing valuation anchors JSON
+    eps_rev_fresh_rows: list[dict[str, Any]] = []
+    for sym, arec in tickers_anchors.items():
+        if isinstance(arec, dict):
+            rows_for_sym = arec.pop("_eps_rev_rows", None) or []
+            eps_rev_fresh_rows.extend(rows_for_sym)
+
     # Persist multi-year quarterly valuation anchors + earnings release dates
     anchors_payload = {
         "updated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -888,6 +925,24 @@ def main() -> int:
     }
     with gzip.open(VALUATION_ANCHORS_PATH, "wt", encoding="utf-8") as fh:
         json.dump(anchors_payload, fh, ensure_ascii=False, separators=(",", ":"))
+
+    # Persist idempotent daily EPS consensus revision snapshots
+    if eps_rev_fresh_rows:
+        fresh_rev_df = pd.DataFrame(eps_rev_fresh_rows)
+        if EPS_REVISION_PATH.exists():
+            try:
+                old_rev_df = pd.read_csv(EPS_REVISION_PATH)
+            except Exception:
+                old_rev_df = pd.DataFrame()
+        else:
+            old_rev_df = pd.DataFrame()
+        combined_rev = pd.concat([old_rev_df, fresh_rev_df], ignore_index=True)
+        combined_rev = (
+            combined_rev.drop_duplicates(subset=["as_of", "ticker"], keep="last")
+            .sort_values(["as_of", "ticker"])
+            .reset_index(drop=True)
+        )
+        combined_rev.to_csv(EPS_REVISION_PATH, index=False)
 
     # Persist idempotent daily valuation multiples per ticker (builds true daily Forward P/E & P/S history)
     if stocks_as_of:

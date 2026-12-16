@@ -353,6 +353,180 @@ def style_overview(df):
     return styler
 
 
+
+MATRIX_METRIC_GROUPS = [
+    ("估值", [
+        ("P/E (TTM)", "pe_ttm", "x", "standard"),
+        ("EV / EBITDA", "ev_ebitda", "x", "standard"),
+        ("FCF Yield", "fcf_yield", "%", "standard"),
+        ("P/B", "p_book", "x", "universal_special"),
+        ("P/TBV", "p_tbv", "x", "financials"),
+        ("P/NAV", "p_nav", "x", "real_estate"),
+        ("P/FFO", "p_ffo_proxy", "x", "real_estate"),
+    ]),
+    ("现金流与杠杆", [
+        ("Net Debt / EBITDA", "net_debt_ebitda", "x", "standard"),
+        ("CFO Margin", "cfo_margin", "%", "standard"),
+        ("Capex / CFO", "capex_cfo", "%", "standard"),
+        ("FCF Margin", "fcf_margin", "%", "standard"),
+        ("Debt / Assets", "debt_assets", "%", "real_estate"),
+        ("Interest Coverage", "interest_coverage", "x", "real_estate"),
+    ]),
+    ("盈利能力与资本回报", [
+        ("ROIC", "roic", "%", "standard"),
+        ("EBITDA Margin", "ebitda_margin", "%", "standard"),
+        ("ROE", "roe", "%", "universal_special"),
+        ("ROA", "roa", "%", "financials"),
+        ("Net Margin", "net_margin", "%", "financials"),
+        ("ROTCE", "rotce", "%", "financials"),
+    ]),
+    ("银行监管与资本结构", [
+        ("NIM", "nim", "%", "financials_bank"),
+        ("NPL Ratio", "npl_ratio", "%", "financials_bank"),
+        ("CET1 Ratio", "cet1_ratio", "%", "financials_bank"),
+        ("Equity / Assets", "equity_assets", "%", "financials"),
+        ("Assets / Equity", "assets_equity", "x", "financials"),
+    ]),
+    ("股东回报", [
+        ("Dividend Yield", "dividend_yield", "%", "all"),
+        ("FFO Yield", "ffo_proxy_yield", "%", "real_estate"),
+    ]),
+]
+
+
+def _metric_applies(scope: str, sector: str) -> bool:
+    if scope == "all":
+        return True
+    if scope == "standard":
+        return sector not in {"Real Estate", "Financials"}
+    if scope == "financials":
+        return sector == "Financials"
+    if scope == "financials_bank":
+        return sector == "Financials"
+    if scope == "real_estate":
+        return sector == "Real Estate"
+    if scope == "universal_special":
+        return sector in {"Real Estate", "Financials"}
+    return False
+
+
+def _history_range(history: pd.DataFrame, bank_history: pd.DataFrame, sector: str, field: str):
+    source = history
+    if sector == "Financials" and field in {"nim", "npl_ratio", "cet1_ratio"}:
+        source = bank_history
+        if source is None or source.empty or field not in source.columns:
+            return None
+        work = source.copy()
+        work["_date"] = pd.to_datetime(work.get("report_date"), errors="coerce")
+        work = work.dropna(subset=["_date"]).sort_values("_date")
+        if work.empty:
+            return None
+        cutoff = work["_date"].max() - pd.DateOffset(years=5)
+        values = pd.to_numeric(work.loc[work["_date"] >= cutoff, field], errors="coerce")
+    else:
+        if source is None or source.empty or field not in source.columns or "sector" not in source.columns:
+            return None
+        work = source.loc[source["sector"].astype(str) == sector].copy()
+        if "year" in work.columns:
+            work["_year"] = pd.to_numeric(work["year"], errors="coerce")
+            max_year = work["_year"].max()
+            if pd.notna(max_year):
+                work = work.loc[work["_year"] >= max_year - 4]
+        values = pd.to_numeric(work[field], errors="coerce")
+    values = values.replace([np.inf, -np.inf], np.nan).dropna()
+    if values.empty:
+        return None
+    return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
+
+
+def _range_cell(current, history_range, kind: str) -> str:
+    if current is None or pd.isna(current):
+        return '<div class="sf-cell-empty">—</div>'
+    current = float(current)
+    current_text = fmt_metric(current, kind)
+    if history_range is None:
+        return f'<div class="sf-current">{current_text}</div><div class="sf-no-history">暂无5年历史</div>'
+    low, high, avg, count = history_range
+    # Extend the visual scale to include the current value if it is outside the historical range.
+    scale_low = min(low, current)
+    scale_high = max(high, current)
+    span = scale_high - scale_low
+    if not np.isfinite(span) or span <= 1e-12:
+        x_low, x_high, x_avg, x_cur = 12.0, 118.0, 65.0, 65.0
+    else:
+        x_low = 12.0 + 106.0 * (low - scale_low) / span
+        x_high = 12.0 + 106.0 * (high - scale_low) / span
+        x_avg = 12.0 + 106.0 * (avg - scale_low) / span
+        x_cur = 12.0 + 106.0 * (current - scale_low) / span
+    svg = (
+        '<svg class="sf-range" viewBox="0 0 130 18" role="img" aria-label="5-year low, average, high and current position">'
+        f'<line x1="{x_low:.1f}" y1="9" x2="{x_high:.1f}" y2="9" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>'
+        f'<rect x="{x_low-3.2:.1f}" y="5.8" width="6.4" height="6.4" rx="1" fill="#64748B"/>'
+        f'<rect x="{x_high-3.2:.1f}" y="5.8" width="6.4" height="6.4" rx="1" fill="#64748B"/>'
+        f'<rect x="{x_avg-3.2:.1f}" y="5.8" width="6.4" height="6.4" rx="1" fill="#F59E0B"/>'
+        f'<line x1="{x_cur:.1f}" y1="1.5" x2="{x_cur:.1f}" y2="16.5" stroke="#38BDF8" stroke-width="1.8"/>'
+        f'<circle cx="{x_cur:.1f}" cy="9" r="3.1" fill="#38BDF8" stroke="#0F172A" stroke-width="0.8"/>'
+        '</svg>'
+    )
+    low_text, avg_text, high_text = (fmt_metric(v, kind) for v in (low, avg, high))
+    title = f"5Y Low: {low_text} | 5Y Avg: {avg_text} | 5Y High: {high_text} | Observations: {count}"
+    return (
+        f'<div class="sf-cell" title="{title}">'
+        f'<div class="sf-current">{current_text}</div>{svg}'
+        f'<div class="sf-range-labels"><span>{low_text}</span><span>{avg_text}</span><span>{high_text}</span></div>'
+        '</div>'
+    )
+
+
+def render_fundamentals_matrix(summary, history, bank_history):
+    sector_rows = {
+        str(row["sector"]): row
+        for _, row in summary.iterrows()
+    }
+    sectors = [s for s in SECTOR_ORDER if s in sector_rows]
+    css = """
+    <style>
+    .sf-matrix-wrap{overflow-x:auto;max-width:100%;border:1px solid rgba(148,163,184,.22);border-radius:10px}
+    table.sf-matrix{border-collapse:separate;border-spacing:0;width:100%;min-width:1500px;font-size:12px}
+    .sf-matrix th,.sf-matrix td{padding:8px 7px;border-bottom:1px solid rgba(148,163,184,.16);border-right:1px solid rgba(148,163,184,.12);text-align:center;vertical-align:middle}
+    .sf-matrix thead th{position:sticky;top:0;background:var(--background-color,#111827);z-index:2;font-weight:700;min-width:132px}
+    .sf-matrix th.sf-metric{position:sticky;left:0;z-index:3;text-align:left;min-width:175px;width:175px;background:var(--background-color,#111827)}
+    .sf-matrix td.sf-metric{position:sticky;left:0;z-index:1;text-align:left;font-weight:650;background:var(--secondary-background-color,#1f2937);white-space:nowrap}
+    .sf-matrix tr.sf-group td{background:rgba(59,130,246,.13);font-weight:700;text-align:left;padding:7px 10px}
+    .sf-matrix td{min-width:132px}
+    .sf-cell{min-width:118px}
+    .sf-current{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:1px}
+    .sf-range{display:block;width:100%;height:18px;overflow:visible}
+    .sf-range-labels{display:flex;justify-content:space-between;gap:3px;font-size:9px;line-height:1.2;color:#94A3B8;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .sf-cell-empty{color:#94A3B8}
+    .sf-no-history{font-size:9px;color:#94A3B8}
+    </style>
+    """
+    parts = [css, '<div class="sf-matrix-wrap"><table class="sf-matrix"><thead><tr><th class="sf-metric">指标 / 行业</th>']
+    parts.extend(f"<th>{sector}</th>" for sector in sectors)
+    parts.append("</tr></thead><tbody>")
+    for group_name, specs in MATRIX_METRIC_GROUPS:
+        parts.append(f'<tr class="sf-group"><td colspan="{len(sectors)+1}">{group_name}</td></tr>')
+        for label, field, kind, scope in specs:
+            parts.append(f'<tr><td class="sf-metric">{label}</td>')
+            for sector in sectors:
+                if not _metric_applies(scope, sector):
+                    parts.append('<td><div class="sf-cell-empty">—</div></td>')
+                    continue
+                row = sector_rows[sector]
+                current = pd.to_numeric(pd.Series([row.get(field)]), errors="coerce").iloc[0]
+                hist_range = _history_range(history, bank_history, sector, field)
+                parts.append(f"<td>{_range_cell(current, hist_range, kind)}</td>")
+            parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    st.markdown("".join(parts), unsafe_allow_html=True)
+    st.caption(
+        "图例：灰色短线及两端方块 = 过去5年低点至高点；橙色方块 = 5年均值；蓝色竖线/圆点 = 当前值。"
+        "当前值若超出历史区间，刻度会自动延伸。悬停单元格可查看精确低点、均值、高点及历史观测数。"
+        "普通行业使用最近5个可用完整财年；Financials 的 NIM / NPL / CET1 使用最近5年季度监管序列。"
+    )
+
+
 def render_sector_fundamentals():
     summary, history, snapshots, bank_history, meta = load_data()
 
@@ -399,85 +573,24 @@ def render_sector_fundamentals():
         "P/E 使用TTM口径，因为免费公开数据无法稳定获得5年历史 forward-consensus P/E。"
     )
 
-    metric_name = st.selectbox("跨板块比较指标", list(METRICS.keys()), index=0)
-    current_col, avg_col, kind = METRICS[metric_name]
-    # Industrial/cash-flow metrics naturally exclude Financials (NaN); universal
-    # metrics (P/E, P/B, ROE, Dividend Yield, etc.) compare all available sectors.
-    if "(Financials)" in metric_name:
-        chart_source = summary[summary["sector"].astype(str) == "Financials"]
-    elif "(Real Estate)" in metric_name:
-        chart_source = summary[summary["sector"].astype(str) == "Real Estate"]
-    elif current_col in {"ev_ebitda", "fcf_yield", "net_debt_ebitda", "cfo_margin", "capex_cfo", "fcf_margin", "roic", "ebitda_margin"}:
-        chart_source = standard_summary
-    else:
-        chart_source = summary
-
-    plot_cols = [c for c in ["sector", current_col, avg_col] if c in chart_source.columns]
-    plot_df = chart_source[plot_cols].copy()
-    plot_df["sector"] = plot_df["sector"].astype(str)
-    if current_col in plot_df.columns and avg_col in plot_df.columns:
-        plot_df = plot_df.dropna(how="all", subset=[current_col, avg_col])
-
-    if not plot_df.empty and current_col in plot_df.columns:
-        fig = go.Figure()
-        fig.add_trace(
-            go.Bar(
-                x=plot_df["sector"],
-                y=plot_df[current_col],
-                name="Current",
-                marker=dict(color=_CHART_PRIMARY),
-            )
-        )
-        if avg_col in plot_df.columns:
-            fig.add_trace(
-                go.Bar(
-                    x=plot_df["sector"],
-                    y=plot_df[avg_col],
-                    name="5Y Avg",
-                    marker=dict(
-                        color=_CHART_BENCHMARK_FILL,
-                        line=dict(color=_CHART_BENCHMARK_LINE, width=1),
-                    ),
-                )
-            )
-        fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.08)
-        _style_fundamental_chart(
-            fig,
-            height=430,
-            yaxis_title=metric_name,
-            tick_format=".0%" if kind == "%" else None,
-            showlegend=True,
-            tickangle=-25 if len(plot_df) > 4 else 0,
-            bottom_margin=100 if len(plot_df) > 4 else 44,
-        )
-        st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False})
-
     tab_all, tab_val, tab_cf, tab_bs, tab_hist = st.tabs(
         ["总览", "估值", "现金流", "杠杆与回报", "历史回溯"]
     )
 
     with tab_all:
-        overview = build_overview_table(summary, standard_summary)
-        st.dataframe(
-            style_overview(overview),
-            use_container_width=True,
-            hide_index=True,
-            height=560,
-        )
+        render_fundamentals_matrix(summary, history, bank_history)
         bank_reg = meta.get("financials_bank_regulatory", {}) if isinstance(meta, dict) else {}
         bank_date = bank_reg.get("report_date") or "—"
         bank_matched = bank_reg.get("matched_count", 0)
         bank_candidates = bank_reg.get("candidate_count", 0)
         st.caption(
-            "Utilities 后直接接 Real Estate 指标行/数据行，再接 Financials 指标行/数据行；"
-            "所有 5Y Avg 列使用半透明灰底与弱化字体区分（自适应深/浅色主题）。"
-            "Real Estate 的 FFO 当前仍为公开财报推导 proxy，并非正式 NAREIT FFO/AFFO；P/NAV 继续显示“—”。"
+            "地产与金融业专属指标分别独立展示；不适用的行业单元格留空。"
+            "Real Estate 的 FFO 当前仍为公开财报推导 proxy，并非正式 NAREIT FFO/AFFO；P/NAV 如无可靠数据则显示“—”。"
         )
         st.caption(
-            f"Financials 的 NIM / NPL Ratio / CET1 Ratio 来自 FDIC BankFind Suite（显式 CERT 精确映射并去重），"
+            f"Financials 的 NIM / NPL Ratio / CET1 Ratio 来自 FDIC BankFind Suite，"
             f"覆盖具有 FDIC 银行主体的银行类成分股（{bank_matched}/{bank_candidates}），"
-            f"最新监管数据期：{bank_date}。NIM 与 CET1 按资产加权，NPL 按 Gross Loans 加权；"
-            "这三个指标的 5Y Avg 为最近最多20个季度的板块银行子集序列平均。"
+            f"最新监管数据期：{bank_date}。NIM 与 CET1 按资产加权，NPL 按 Gross Loans 加权。"
         )
 
     with tab_val:

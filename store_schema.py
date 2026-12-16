@@ -64,7 +64,7 @@ DATASET_REGISTRY: dict[str, dict[str, Any]] = {
         "cadence": "daily_us_close",
         "primary_key": ["date"],
         "sources": ["yahoo"],
-        "description": "Macro & equity benchmarks (^DJI, ^GSPC, ^IXIC, ^NDX, IWD, IWF, ^NBI, BTC, Gold, Brent, Copper, DXY).",
+        "description": "Macro & equity benchmarks (^DJI, ^GSPC, ^IXIC, ^NDX, IWD, IWF, ^NBI, ^BKX, ^TNX, ^VIX, BTC, Gold, Brent, Copper, DXY).",
     },
     "ai_universe_meta": {
         "path": "data/ai_universe_meta.json",

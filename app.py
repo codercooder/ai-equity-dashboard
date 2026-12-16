@@ -13,7 +13,11 @@ from dotenv import load_dotenv
 
 from config import ALL_TICKERS, SECTORS, NAME_MAP
 from event_engine import get_market_events, auto_event_metadata
-from sector_analytics_view import render_sector_growth_valuation_scatter
+from macro_linkage_view import render_macro_style_linkage
+from sector_analytics_view import (
+    render_sector_growth_valuation_scatter,
+    render_sector_return_decomposition,
+)
 from sector_fundamentals_view import render_sector_fundamentals
 from stock_fundamentals_view import (
     clip_to_range,
@@ -289,6 +293,9 @@ MARKET_OVERVIEW = {
     "iShares Russell 1000 Value ETF（IWD）": {"yahoo": "IWD", "twelve": "IWD", "live_mode": "us"},
     "iShares Russell 1000 Growth ETF（IWF）": {"yahoo": "IWF", "twelve": "IWF", "live_mode": "us"},
     "NASDAQ Biotechnology Index": {"yahoo": "^NBI", "twelve": "NBI", "live_mode": "us"},
+    "KBW 银行股指数（^BKX）": {"yahoo": "^BKX", "twelve": "BKX", "live_mode": "us"},
+    "美国10年期国债收益率（^TNX, %）": {"yahoo": "^TNX", "twelve": "TNX", "live_mode": "us"},
+    "VIX 恐慌指数（^VIX）": {"yahoo": "^VIX", "twelve": "VIX", "live_mode": "us"},
     "比特币": {"yahoo": "BTC-USD", "twelve": "BTC/USD", "live_mode": "always"},
     "黄金": {"yahoo": "GC=F", "twelve": "XAU/USD", "live_mode": "weekday_24h"},
     "石油（Brent）": {"yahoo": "BZ=F", "twelve": "XBR/USD", "live_mode": "weekday_24h"},
@@ -715,7 +722,20 @@ if active_page == "Dashboard":
         formatters=market_formatters,
         return_cols=["当日", "YTD", "1M", "3M", "6M", "1Y", "3Y", "5Y"],
     )
-    st.dataframe(market_styler, use_container_width=True, hide_index=True, height=520)
+    st.dataframe(market_styler, use_container_width=True, hide_index=True, height=590)
+
+    ai_total_index_series = build_sector_index(
+        prices,
+        ALL_TICKERS,
+        caps,
+        base_date=INDEX_BASE_DATE,
+        base=INDEX_BASE_VALUE,
+    )
+    st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
+    render_macro_style_linkage(
+        benchmark_prices=benchmark_prices,
+        ai_index_series=ai_total_index_series,
+    )
 
 
     # -----------------------------------------------------------------------------
@@ -1468,6 +1488,11 @@ if active_page == "Dashboard":
         sector_tickers=list(selected_tickers),
         all_tickers=list(ALL_TICKERS),
         sector_map=stock_to_sector,
+    )
+    st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+    render_sector_return_decomposition(
+        selected_sector=selected_sector,
+        sector_tickers=list(selected_tickers),
     )
 
     # -----------------------------------------------------------------------------

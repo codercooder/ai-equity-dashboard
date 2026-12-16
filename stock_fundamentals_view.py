@@ -18,6 +18,7 @@ from data_layer import (
     next_earnings_info,
     revenue_profitability_history,
     sector_growth_valuation_table,
+    stock_return_decomposition_horizons,
     valuation_history,
 )
 from stock_technicals_view import _daily_rangebreaks, _snap_to_trading_day
@@ -887,6 +888,113 @@ def render_level4_fundamentals(
             f"{ticker}：暂无可用的 P/S 历史序列"
             + (f"（当前 Forward P/S: {_fmt_pe(cur_fps)}）" if cur_fps else "。")
         )
+    level4_divider()
+
+    # 4b. Price Return Decomposition (EPS Growth vs P/E Multiple Expansion) across multiple horizons
+    st.markdown(f'<div class="level3-chart-title">4b. {ticker} 股价涨幅拆解（EPS 增长贡献 vs P/E 估值扩张贡献）</div>', unsafe_allow_html=True)
+    decomp_horizons: list[str] = []
+    if selected_range in {"3M", "6M"}:
+        decomp_horizons.append(selected_range)
+    for h_lbl in ("YTD", "1Y", "3Y", "5Y"):
+        if h_lbl not in decomp_horizons:
+            decomp_horizons.append(h_lbl)
+    stock_px_s = prices[ticker].dropna() if (prices is not None and ticker in prices.columns) else None
+    decomp_df = stock_return_decomposition_horizons(
+        ticker,
+        tuple(decomp_horizons),
+        price_series=stock_px_s,
+        valuations=valuations,
+    )
+    if decomp_df is not None and not decomp_df.empty:
+        d_eps = decomp_df["EPS Contrib"] * 100.0
+        d_pe = decomp_df["PE Contrib"] * 100.0
+        d_tot = decomp_df["Total Return"] * 100.0
+        d_custom = [
+            [
+                str(r["Horizon"]),
+                f"{r['Start Date']} → {r['End Date']}",
+                f"{r['Total Return']*100:+.1f}%",
+                f"{r['EPS Contrib']*100:+.1f}%",
+                f"{r['EPS Change']*100:+.1f}%",
+                f"{r['PE Contrib']*100:+.1f}%",
+                f"{r['PE Start']:.1f}x → {r['PE End']:.1f}x ({r['PE Change']*100:+.1f}%)",
+                str(r["Driver"]),
+            ]
+            for _, r in decomp_df.iterrows()
+        ]
+        dec_fig = go.Figure()
+        dec_fig.add_trace(
+            go.Bar(
+                x=decomp_df["Horizon"],
+                y=d_eps,
+                name="EPS 增长贡献（盈利驱动）",
+                marker_color="rgba(59, 130, 246, 0.80)",
+                text=[f"<b>{v:+.1f}%</b>" if abs(v) >= 4.0 else "" for v in d_eps],
+                textposition="inside",
+                textfont=dict(color="#eff6ff", size=10.5),
+                customdata=d_custom,
+                hovertemplate=(
+                    "<b>%{customdata[0]}</b>（%{customdata[1]}）· %{customdata[7]}<br>"
+                    "EPS 增长贡献: <b>%{customdata[3]}</b>（实际 EPS 变动 %{customdata[4]}）<extra></extra>"
+                ),
+            )
+        )
+        dec_fig.add_trace(
+            go.Bar(
+                x=decomp_df["Horizon"],
+                y=d_pe,
+                name="P/E 估值贡献（倍数扩张/压缩）",
+                marker_color="rgba(245, 158, 11, 0.82)",
+                text=[f"<b>{v:+.1f}%</b>" if abs(v) >= 4.0 else "" for v in d_pe],
+                textposition="inside",
+                textfont=dict(color="#111827", size=10.5),
+                customdata=d_custom,
+                hovertemplate=(
+                    "<b>%{customdata[0]}</b>（%{customdata[1]}）· %{customdata[7]}<br>"
+                    "P/E 估值贡献: <b>%{customdata[5]}</b>（P/E %{customdata[6]}）<extra></extra>"
+                ),
+            )
+        )
+        dec_fig.add_trace(
+            go.Scatter(
+                x=decomp_df["Horizon"],
+                y=d_tot,
+                mode="markers+text",
+                name="股价总涨幅",
+                marker=dict(symbol="diamond", size=9.5, color="#f8fafc", line=dict(color="#0f172a", width=1.4)),
+                text=[f"<b>{v:+.1f}%</b>" for v in d_tot],
+                textposition=["top center" if v >= 0 else "bottom center" for v in d_tot],
+                textfont=dict(color="#f8fafc", size=11),
+                cliponaxis=False,
+                customdata=d_custom,
+                hovertemplate=(
+                    "<b>%{customdata[0]}</b> 总涨幅: <b>%{customdata[2]}</b>（%{customdata[7]}）<br>"
+                    "EPS 贡献 %{customdata[3]} + P/E 贡献 %{customdata[5]}<extra></extra>"
+                ),
+            )
+        )
+        dec_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.5)")
+        style_level4_chart(dec_fig, height=340, yaxis_title="Return Contribution (%)", showlegend=True)
+        dec_fig.update_layout(barmode="relative", margin=dict(l=22, r=22, t=58, b=36))
+        dec_fig.update_yaxes(ticksuffix="%")
+        st.plotly_chart(dec_fig, use_container_width=True, config={"displaylogo": False})
+
+        dec_table = pd.DataFrame(
+            {
+                "区间": decomp_df["Horizon"],
+                "日期范围": [f"{s} → {e}" for s, e in zip(decomp_df["Start Date"], decomp_df["End Date"])],
+                "股价总涨幅": [f"{v*100:+.1f}%" for v in decomp_df["Total Return"]],
+                "EPS 增长贡献": [f"{v*100:+.1f}%" for v in decomp_df["EPS Contrib"]],
+                "实际 EPS 变动": [f"{v*100:+.1f}%" for v in decomp_df["EPS Change"]],
+                "P/E 估值贡献": [f"{v*100:+.1f}%" for v in decomp_df["PE Contrib"]],
+                "P/E 倍数变化": [f"{a:.1f}x → {b:.1f}x" for a, b in zip(decomp_df["PE Start"], decomp_df["PE End"])],
+                "驱动归因": decomp_df["Driver"],
+            }
+        )
+        st.dataframe(dec_table, use_container_width=True, hide_index=True)
+        st.caption("基于复权股价与 TTM P/E 的对数比例归因（EPS 增长贡献 + P/E 估值贡献 = 股价总涨幅，自动免疫拆股影响）。")
+    else:
+        st.caption(f"{ticker}：当前暂无足够的正盈利 TTM P/E 历史用于股价涨幅拆解。")
     level4_divider()
 
     # 5. Revenue, Net Profit & Profitability (Gross / Operating / Net Profit Margin)

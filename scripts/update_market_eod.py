@@ -47,6 +47,9 @@ BENCHMARK_TICKERS = [
     "IWD",
     "IWF",
     "^NBI",
+    "^BKX",
+    "^TNX",
+    "^VIX",
     "BTC-USD",
     "GC=F",
     "BZ=F",
@@ -900,6 +903,15 @@ def main() -> int:
     final_adj = _merge_frames(old_adj, new_adj)
     final_reg = _merge_frames(old_reg, new_reg)
     final_vol = _merge_frames(old_vol, new_vol, keep_tail_days=220)
+
+    missing_bench = [
+        b for b in BENCHMARK_TICKERS
+        if b not in old_bench.columns or old_bench[b].dropna().shape[0] < 200
+    ]
+    if missing_bench:
+        print(f"Backfilling {len(missing_bench)} new macro benchmarks from {HISTORY_START}: {missing_bench}")
+        backfill_bench, _, _ = fetch_yahoo_bulk(missing_bench, start=HISTORY_START)
+        old_bench = _merge_frames(old_bench, backfill_bench)
 
     print(f"Fetching {len(BENCHMARK_TICKERS)} macro benchmarks from Yahoo Finance (start={start_bench})...")
     bench_adj, _, _ = fetch_yahoo_bulk(BENCHMARK_TICKERS, start=start_bench)

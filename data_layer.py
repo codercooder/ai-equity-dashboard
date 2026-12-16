@@ -1571,6 +1571,211 @@ def sector_growth_valuation_table(tickers: tuple[str, ...]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _offline_trailing_pe_series(ticker: str, store: dict) -> pd.Series:
+    """Fast offline-only daily Trailing P/E reconstruction from EOD store (zero live HTTP calls)."""
+    stocks_adj = store.get("stocks_adj")
+    if not isinstance(stocks_adj, pd.DataFrame) or stocks_adj.empty or ticker not in stocks_adj.columns:
+        return pd.Series(dtype=float)
+    px = pd.to_numeric(stocks_adj[ticker], errors="coerce").dropna().sort_index()
+    px = px[px > 0]
+    if px.empty:
+        return pd.Series(dtype=float)
+
+    anc = ((store.get("val_anchors") or {}).get(ticker) or {}).get("pe_ttm") or []
+    pts: dict[pd.Timestamp, float] = {}
+    for pair in anc:
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            dt = pd.to_datetime(pair[0], errors="coerce")
+            val = _safe_num(pair[1])
+            if pd.notna(dt) and np.isfinite(val) and 0 < val <= 1000.0:
+                pts[pd.Timestamp(dt).tz_localize(None)] = float(val)
+
+    # Overlay latest current trailing P/E from offline meta
+    meta_t = ((store.get("meta") or {}).get("tickers") or {}).get(ticker) or {}
+    cur_pe = _safe_num(meta_t.get("trailing_pe"))
+    if np.isfinite(cur_pe) and 0 < cur_pe <= 1000.0:
+        pts[pd.Timestamp(px.index[-1]).tz_localize(None)] = float(cur_pe)
+
+    if len(pts) < 2:
+        return pd.Series(dtype=float)
+
+    idx = pd.DatetimeIndex(px.index).tz_localize(None)
+    px = pd.Series(px.values, index=idx)
+    eps_at_anchor = pd.Series(index=idx, dtype=float)
+    for dt_k, pe_v in sorted(pts.items()):
+        sub = px.loc[px.index <= dt_k]
+        if sub.empty:
+            continue
+        dt_use = sub.index[-1]
+        p_use = float(sub.iloc[-1])
+        if p_use > 0 and pe_v > 0:
+            eps_at_anchor.loc[dt_use] = p_use / pe_v
+
+    implied_eps = eps_at_anchor.ffill()
+    pe_daily = (px / implied_eps).replace([np.inf, -np.inf], np.nan).dropna()
+    return pe_daily[(pe_daily > 0) & (pe_daily <= 1000.0)]
+
+
+def _horizon_start_target(end_dt: pd.Timestamp, horizon: str) -> pd.Timestamp | None:
+    if horizon == "YTD":
+        return pd.Timestamp(year=end_dt.year - 1, month=12, day=31)
+    if horizon == "1M":
+        return end_dt - pd.DateOffset(months=1)
+    if horizon == "3M":
+        return end_dt - pd.DateOffset(months=3)
+    if horizon == "6M":
+        return end_dt - pd.DateOffset(months=6)
+    if horizon == "1Y":
+        return end_dt - pd.DateOffset(years=1)
+    if horizon == "3Y":
+        return end_dt - pd.DateOffset(years=3)
+    if horizon == "5Y":
+        return end_dt - pd.DateOffset(years=5)
+    return None
+
+
+def decompose_price_return_from_series(
+    price_series: pd.Series,
+    pe_series: pd.Series,
+    horizon: str,
+) -> dict | None:
+    """Decompose total price return into additive EPS growth vs P/E multiple expansion.
+
+    Uses split-adjusted price ``P`` and split-invariant ``Trailing P/E`` so
+    implied split-adjusted TTM EPS ``E = P / PE`` satisfies
+    ``P1 / P0 = (E1 / E0) * (PE1 / PE0)`` exactly even across stock splits.
+    Additive contributions use exact log-return proportional scaling so
+    ``eps_contrib + pe_contrib == total_return``.
+    """
+    if price_series is None or pe_series is None or price_series.empty or pe_series.empty:
+        return None
+    px = pd.to_numeric(price_series, errors="coerce").dropna()
+    pe = pd.to_numeric(pe_series, errors="coerce").dropna()
+    px.index = pd.to_datetime(px.index, errors="coerce").tz_localize(None)
+    pe.index = pd.to_datetime(pe.index, errors="coerce").tz_localize(None)
+    df = pd.concat([px.rename("P"), pe.rename("PE")], axis=1).dropna().sort_index()
+    df = df[(df["P"] > 0) & (df["PE"] > 0) & (df["PE"] <= 1000.0)]
+    if len(df) < 15:
+        return None
+
+    end_dt = df.index[-1]
+    target = _horizon_start_target(end_dt, horizon)
+    if target is None:
+        start_row = df.iloc[0]
+        start_dt = df.index[0]
+    else:
+        # Ensure we actually have valuation history near the requested horizon start
+        max_gap_days = 45 if horizon in {"1M", "3M", "6M", "YTD"} else 75
+        if df.index[0] > target + pd.Timedelta(days=max_gap_days):
+            return None
+        before = df.loc[df.index <= target]
+        if not before.empty:
+            start_row = before.iloc[-1]
+            start_dt = before.index[-1]
+        else:
+            start_row = df.iloc[0]
+            start_dt = df.index[0]
+
+    if (end_dt - start_dt).days < 15:
+        return None
+
+    p0, pe0 = float(start_row["P"]), float(start_row["PE"])
+    p1, pe1 = float(df["P"].iloc[-1]), float(df["PE"].iloc[-1])
+    eps0, eps1 = p0 / pe0, p1 / pe1
+    if eps0 <= 0 or eps1 <= 0:
+        return None
+
+    total_ret = p1 / p0 - 1.0
+    eps_chg = eps1 / eps0 - 1.0
+    pe_chg = pe1 / pe0 - 1.0
+
+    ln_p = float(np.log(p1 / p0))
+    ln_eps = float(np.log(eps1 / eps0))
+    ln_pe = float(np.log(pe1 / pe0))
+
+    if abs(ln_p) > 1e-6:
+        eps_contrib = total_ret * (ln_eps / ln_p)
+        pe_contrib = total_ret * (ln_pe / ln_p)
+    else:
+        eps_contrib = eps_chg
+        pe_contrib = total_ret - eps_contrib
+
+    if eps_contrib > 0.01 and pe_contrib > 0.01:
+        driver = "戴维斯双击"
+    elif eps_contrib < -0.01 and pe_contrib < -0.01:
+        driver = "戴维斯双杀"
+    elif abs(eps_contrib) >= abs(pe_contrib):
+        driver = "盈利驱动" if eps_contrib >= 0 else "盈利拖累"
+    else:
+        driver = "估值扩张" if pe_contrib >= 0 else "估值压缩"
+
+    return {
+        "Horizon": horizon,
+        "Start Date": start_dt.strftime("%Y-%m-%d"),
+        "End Date": end_dt.strftime("%Y-%m-%d"),
+        "Total Return": total_ret,
+        "EPS Contrib": eps_contrib,
+        "PE Contrib": pe_contrib,
+        "EPS Change": eps_chg,
+        "PE Change": pe_chg,
+        "PE Start": pe0,
+        "PE End": pe1,
+        "Driver": driver,
+    }
+
+
+def stock_return_decomposition_horizons(
+    ticker: str,
+    horizons: tuple[str, ...] = ("YTD", "1Y", "3Y", "5Y"),
+    *,
+    price_series: pd.Series | None = None,
+    valuations: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Compute multi-horizon EPS vs P/E return decomposition for one stock."""
+    store = load_eod_store()
+    if price_series is None or price_series.empty:
+        stocks_adj = store.get("stocks_adj")
+        if isinstance(stocks_adj, pd.DataFrame) and ticker in stocks_adj.columns:
+            price_series = stocks_adj[ticker]
+    pe_series = (
+        valuations["Trailing P/E"]
+        if (valuations is not None and not valuations.empty and "Trailing P/E" in valuations.columns)
+        else _offline_trailing_pe_series(ticker, store)
+    )
+    rows = []
+    for h in horizons:
+        rec = decompose_price_return_from_series(price_series, pe_series, h)
+        if rec is not None:
+            rec["Ticker"] = ticker
+            rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(ttl=60 * 30, show_spinner=False)
+def sector_return_decomposition(
+    tickers: tuple[str, ...],
+    horizon: str = "1Y",
+) -> pd.DataFrame:
+    """Compute offline-first EPS vs P/E price return attribution across a list of tickers."""
+    store = load_eod_store()
+    stocks_adj = store.get("stocks_adj")
+    if not isinstance(stocks_adj, pd.DataFrame) or stocks_adj.empty:
+        return pd.DataFrame()
+    rows = []
+    for sym in tickers:
+        if sym not in stocks_adj.columns:
+            continue
+        pe_s = _offline_trailing_pe_series(sym, store)
+        rec = decompose_price_return_from_series(stocks_adj[sym], pe_s, horizon)
+        if rec is not None:
+            rec["Ticker"] = sym
+            rec["Name"] = NAME_MAP.get(sym, sym)
+            rows.append(rec)
+    if not rows:
+        return pd.DataFrame()
+    return pd.DataFrame(rows).sort_values("Total Return", ascending=False).reset_index(drop=True)
+
+
 @st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
 def valuation_history(ticker: str) -> pd.DataFrame:
     """Reconstruct multi-year daily Trailing/Forward P/E and Trailing/Forward P/S series.
@@ -2607,6 +2812,7 @@ def clear_all_market_caches() -> None:
         market_caps,
         fundamentals_for,
         sector_growth_valuation_table,
+        sector_return_decomposition,
         yahoo_latest,
         alpaca_snapshots,
         finnhub_quotes,

@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from data_layer import sector_growth_valuation_table
+from data_layer import sector_growth_valuation_table, sector_return_decomposition
 
 
 def _fmt_mcap(v: float) -> str:
@@ -296,3 +296,119 @@ def render_sector_growth_valuation_scatter(
         )
         notes.append(f"已隐藏极端离群值：{out_list}")
     st.caption(" · ".join(notes) + "。")
+
+
+def render_sector_return_decomposition(
+    *,
+    selected_sector: str,
+    sector_tickers: list[str],
+) -> None:
+    """Render Level 3 EPS Growth vs P/E Multiple Expansion stacked bar breakdown."""
+    st.markdown("**板块股价涨幅拆解（EPS 增长贡献 vs P/E 估值扩张贡献）**")
+
+    horizon = st.radio(
+        "拆解区间",
+        ["YTD", "1Y", "3Y", "5Y"],
+        index=1,
+        horizontal=True,
+        key="l3_ret_decomp_horizon",
+        label_visibility="collapsed",
+    )
+
+    df = sector_return_decomposition(tuple(sector_tickers), horizon=horizon)
+    if df is None or df.empty:
+        st.caption(f"{selected_sector}：当前 {horizon} 区间暂无足够的正盈利 TTM P/E 历史用于涨幅拆解（亏损或上市时间不足的标的不参与拆解）。")
+        return
+
+    eps_pct = df["EPS Contrib"] * 100.0
+    pe_pct = df["PE Contrib"] * 100.0
+    tot_pct = df["Total Return"] * 100.0
+
+    custom_rows = [
+        [
+            str(r["Ticker"]),
+            f"{r['Total Return']*100:+.1f}%",
+            f"{r['EPS Contrib']*100:+.1f}%",
+            f"{r['EPS Change']*100:+.1f}%",
+            f"{r['PE Contrib']*100:+.1f}%",
+            f"{r['PE Start']:.1f}x → {r['PE End']:.1f}x ({r['PE Change']*100:+.1f}%)",
+            str(r["Driver"]),
+            f"{r['Start Date']} → {r['End Date']}",
+        ]
+        for _, r in df.iterrows()
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=df["Ticker"],
+            y=eps_pct,
+            name="EPS 增长贡献（盈利驱动）",
+            marker_color="rgba(59, 130, 246, 0.80)",
+            text=[f"<b>{v:+.0f}%</b>" if abs(v) >= 6.0 else "" for v in eps_pct],
+            textposition="inside",
+            textfont=dict(color="#eff6ff", size=10),
+            customdata=custom_rows,
+            hovertemplate=(
+                "<b>%{customdata[0]}</b> · %{customdata[6]}<br>"
+                "区间: %{customdata[7]}<br>"
+                "EPS 增长贡献: <b>%{customdata[2]}</b>（实际 EPS 变动 %{customdata[3]}）<extra></extra>"
+            ),
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            x=df["Ticker"],
+            y=pe_pct,
+            name="P/E 估值贡献（倍数扩张/压缩）",
+            marker_color="rgba(245, 158, 11, 0.82)",
+            text=[f"<b>{v:+.0f}%</b>" if abs(v) >= 6.0 else "" for v in pe_pct],
+            textposition="inside",
+            textfont=dict(color="#111827", size=10),
+            customdata=custom_rows,
+            hovertemplate=(
+                "<b>%{customdata[0]}</b> · %{customdata[6]}<br>"
+                "P/E 估值贡献: <b>%{customdata[4]}</b>（P/E %{customdata[5]}）<extra></extra>"
+            ),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=df["Ticker"],
+            y=tot_pct,
+            mode="markers+text",
+            name="股价总涨幅",
+            marker=dict(symbol="diamond", size=9, color="#f8fafc", line=dict(color="#0f172a", width=1.4)),
+            text=[f"<b>{v:+.1f}%</b>" for v in tot_pct],
+            textposition=["top center" if v >= 0 else "bottom center" for v in tot_pct],
+            textfont=dict(color="#f8fafc", size=10.5),
+            cliponaxis=False,
+            customdata=custom_rows,
+            hovertemplate=(
+                "<b>%{customdata[0]}</b> 总涨幅: <b>%{customdata[1]}</b>（%{customdata[6]}）<br>"
+                "EPS 贡献 %{customdata[2]} + P/E 贡献 %{customdata[4]}<extra></extra>"
+            ),
+        )
+    )
+    fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.5)")
+    fig.update_layout(
+        height=390,
+        barmode="relative",
+        margin=dict(l=22, r=22, t=58, b=40),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        hovermode="x unified",
+        font=dict(size=12),
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0, bgcolor="rgba(0,0,0,0)"),
+        xaxis=dict(showgrid=False, zeroline=False, showline=True, linecolor="rgba(127,127,127,.22)"),
+        yaxis=dict(title="Return Contribution (%)", ticksuffix="%", showgrid=True, gridcolor="rgba(127,127,127,.14)", zeroline=False),
+    )
+    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False})
+
+    covered = set(df["Ticker"].tolist())
+    skipped = [t for t in sector_tickers if t not in covered]
+    skip_note = f" · 未纳入（亏损/正盈利历史不足 {horizon}）：{', '.join(skipped)}" if skipped else ""
+    st.caption(
+        f"拆分口径：基于复权股价与 TTM P/E 的对数比例归因（EPS 增长贡献 + P/E 估值贡献 = 股价总涨幅，自动免疫拆股影响）；蓝柱代表盈利兑现、橙柱代表估值扩张/压缩、白菱形为总涨幅{skip_note}。"
+    )
+

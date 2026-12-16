@@ -409,43 +409,64 @@ def _metric_applies(scope: str, sector: str) -> bool:
 
 
 def _history_range(history: pd.DataFrame, bank_history: pd.DataFrame, sector: str, field: str):
-    source = history
+    """Return low/high/mean plus the actual historical window and observation count."""
     if sector == "Financials" and field in {"nim", "npl_ratio", "cet1_ratio"}:
         source = bank_history
-        if source is None or source.empty or field not in source.columns:
+        if source is None or source.empty or field not in source.columns or "report_date" not in source.columns:
             return None
         work = source.copy()
-        work["_date"] = pd.to_datetime(work.get("report_date"), errors="coerce")
+        work["_date"] = pd.to_datetime(work["report_date"], errors="coerce")
         work = work.dropna(subset=["_date"]).sort_values("_date")
         if work.empty:
             return None
-        cutoff = work["_date"].max() - pd.DateOffset(years=5)
-        values = pd.to_numeric(work.loc[work["_date"] >= cutoff, field], errors="coerce")
+        latest_date = work["_date"].max()
+        cutoff = latest_date - pd.DateOffset(years=5)
+        work = work.loc[work["_date"] >= cutoff]
+        values = pd.to_numeric(work[field], errors="coerce")
+        period_label = "5Y"
+        observation_count = int(values.notna().sum())
     else:
-        if source is None or source.empty or field not in source.columns or "sector" not in source.columns:
+        source = history
+        if source is None or source.empty or field not in source.columns or "sector" not in source.columns or "year" not in source.columns:
             return None
         work = source.loc[source["sector"].astype(str) == sector].copy()
-        if "year" in work.columns:
-            work["_year"] = pd.to_numeric(work["year"], errors="coerce")
-            max_year = work["_year"].max()
-            if pd.notna(max_year):
-                work = work.loc[work["_year"] >= max_year - 4]
+        work["_year"] = pd.to_numeric(work["year"], errors="coerce")
+        work = work.dropna(subset=["_year"])
+        if work.empty:
+            return None
+        latest_year = int(work["_year"].max())
+        work = work.loc[work["_year"] >= latest_year - 4]
         values = pd.to_numeric(work[field], errors="coerce")
+        observed_years = sorted(work.loc[values.notna(), "_year"].astype(int).unique().tolist())
+        if not observed_years:
+            return None
+        span_years = observed_years[-1] - observed_years[0] + 1
+        period_label = f"{span_years}Y"
+        observation_count = len(observed_years)
     values = values.replace([np.inf, -np.inf], np.nan).dropna()
     if values.empty:
         return None
-    return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
+    return float(values.min()), float(values.max()), float(values.mean()), observation_count, period_label
+
+
+def _fmt_matrix_metric(value, kind: str) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    if kind == "%":
+        return f"{float(value):.2%}"
+    return f"{float(value):.2f}x"
 
 
 def _range_cell(current, history_range, kind: str) -> str:
     if current is None or pd.isna(current):
         return '<div class="sf-cell-empty">—</div>'
     current = float(current)
-    current_text = fmt_metric(current, kind)
+    current_text = _fmt_matrix_metric(current, kind)
     if history_range is None:
-        return f'<div class="sf-current">{current_text}</div><div class="sf-no-history">暂无5年历史</div>'
-    low, high, avg, count = history_range
-    # Extend the visual scale to include the current value if it is outside the historical range.
+        return f'<div class="sf-current">{current_text}</div><div class="sf-no-history">暂无可靠历史区间</div>'
+    low, high, avg, count, period_label = history_range
+    # The scale includes the current value, so an observation outside the historical
+    # range is plotted beyond the low/high markers rather than being clipped.
     scale_low = min(low, current)
     scale_high = max(high, current)
     span = scale_high - scale_low
@@ -457,7 +478,7 @@ def _range_cell(current, history_range, kind: str) -> str:
         x_avg = 12.0 + 106.0 * (avg - scale_low) / span
         x_cur = 12.0 + 106.0 * (current - scale_low) / span
     svg = (
-        '<svg class="sf-range" viewBox="0 0 130 18" role="img" aria-label="5-year low, average, high and current position">'
+        '<svg class="sf-range" viewBox="0 0 130 18" role="img" aria-label="Historical low, average, high and current position">'
         f'<line x1="{x_low:.1f}" y1="9" x2="{x_high:.1f}" y2="9" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>'
         f'<rect x="{x_low-3.2:.1f}" y="5.8" width="6.4" height="6.4" rx="1" fill="#64748B"/>'
         f'<rect x="{x_high-3.2:.1f}" y="5.8" width="6.4" height="6.4" rx="1" fill="#64748B"/>'
@@ -466,8 +487,13 @@ def _range_cell(current, history_range, kind: str) -> str:
         f'<circle cx="{x_cur:.1f}" cy="9" r="3.1" fill="#38BDF8" stroke="#0F172A" stroke-width="0.8"/>'
         '</svg>'
     )
-    low_text, avg_text, high_text = (fmt_metric(v, kind) for v in (low, avg, high))
-    title = f"5Y Low: {low_text} | 5Y Avg: {avg_text} | 5Y High: {high_text} | Observations: {count}"
+    low_text, avg_text, high_text = (
+        _fmt_matrix_metric(v, kind) for v in (low, avg, high)
+    )
+    title = (
+        f"{period_label} Low: {low_text} | {period_label} Avg: {avg_text} | "
+        f"{period_label} High: {high_text} | Observations: {count}"
+    )
     return (
         f'<div class="sf-cell" title="{title}">'
         f'<div class="sf-current">{current_text}</div>{svg}'
@@ -521,7 +547,7 @@ def render_fundamentals_matrix(summary, history, bank_history):
     st.caption(
         "图例：灰色短线及两端方块 = 过去5年低点至高点；橙色方块 = 5年均值；蓝色竖线/圆点 = 当前值。"
         "当前值若超出历史区间，刻度会自动延伸。悬停单元格可查看精确低点、均值、高点及历史观测数。"
-        "普通行业使用最近5个可用完整财年；Financials 的 NIM / NPL / CET1 使用最近5年季度监管序列。"
+        "普通行业使用最近最多5个完整财年，标签按实际覆盖年数显示；Financials 的 NIM / NPL / CET1 使用最近5年季度监管序列。"
     )
 
 
@@ -529,7 +555,7 @@ def render_sector_fundamentals():
     summary, history, snapshots, bank_history, meta = load_data()
 
     st.title("S&P 500 Sector Fundamentals")
-    st.caption("11个GICS板块 · 当前值 vs 过去5个完整财年平均 · 标准板块 + Real Estate / Financials 专属指标")
+    st.caption("11个GICS板块 · 当前值相对历史低点、高点及均值的位置 · 标准板块 + Real Estate / Financials 专属指标")
 
     if summary.empty:
         st.warning(
@@ -567,7 +593,7 @@ def render_sector_fundamentals():
 
     st.caption(
         "历史口径：以当前S&P 500成分股向后回溯其完整财年财务报表，按板块自下而上聚合；"
-        "5Y Avg 为最近最多5个完整财年的板块年度比率算术平均（自动剔除覆盖率不足的半年度/残缺财年）。"
+        "矩阵历史区间为最近最多5个完整财年的板块年度比率；按实际可用年份显示区间与均值（自动剔除覆盖率不足的半年度/残缺财年）。"
         "P/E 使用TTM口径，因为免费公开数据无法稳定获得5年历史 forward-consensus P/E。"
     )
 
@@ -707,157 +733,6 @@ def render_sector_fundamentals():
             "同时保留 ROE 作为参考。"
         )
 
-    with tab_hist:
-        hist_mode = st.radio(
-            "历史维度",
-            ["年度财报历史 (5Y)", "FDIC 银行监管季度历史", "截面快照回溯"],
-            horizontal=True,
-            key="fund_hist_mode",
-        )
-
-        if hist_mode == "年度财报历史 (5Y)":
-            if history.empty:
-                st.info("暂无年度历史明细。")
-            else:
-                selected_sector = st.selectbox(
-                    "板块",
-                    SECTOR_ORDER,
-                    index=0,
-                    key="fund_hist_sector",
-                )
-                hist_metric = st.selectbox(
-                    "历史指标",
-                    list(METRICS.keys()),
-                    index=0,
-                    key="fund_hist_metric",
-                )
-                hist_col, _, hist_kind = METRICS[hist_metric]
-                if hist_col not in history.columns:
-                    h = pd.DataFrame(columns=["year", hist_col])
-                else:
-                    h = (
-                        history.loc[
-                            history["sector"] == selected_sector,
-                            ["year", hist_col],
-                        ]
-                        .dropna()
-                        .sort_values("year")
-                    )
-                if h.empty:
-                    st.info(f"{selected_sector} 暂无 {hist_metric} 可用历史数据。")
-                else:
-                    line = go.Figure(
-                        go.Scatter(
-                            x=h["year"].astype(str),
-                            y=h[hist_col],
-                            mode="lines+markers",
-                            name=hist_metric,
-                            line=dict(color=_CHART_LINE, width=2.4),
-                            marker=dict(size=7, color=_CHART_LINE),
-                            fill="tozeroy",
-                            fillcolor=_CHART_LINE_FILL,
-                        )
-                    )
-                    _style_fundamental_chart(
-                        line,
-                        height=380,
-                        yaxis_title=hist_metric,
-                        xaxis_title="Fiscal year",
-                        tick_format=".0%" if hist_kind == "%" else None,
-                        showlegend=False,
-                    )
-                    st.plotly_chart(line, use_container_width=True, config={"displaylogo": False})
-
-        elif hist_mode == "FDIC 银行监管季度历史":
-            if bank_history.empty:
-                st.info("FDIC 银行季度历史文件尚未生成，将在下次基本面更新任务运行后自动填充。")
-            else:
-                bh = bank_history.copy().sort_values("report_date")
-                reg_metric = st.selectbox(
-                    "银行监管指标",
-                    [("NIM (Net Interest Margin)", "nim"), ("NPL Ratio", "npl_ratio"), ("CET1 Ratio", "cet1_ratio")],
-                    format_func=lambda x: x[0],
-                    key="fund_bank_reg_metric",
-                )
-                label, col = reg_metric
-                if col in bh.columns and bh[col].notna().any():
-                    fig_b = go.Figure(
-                        go.Scatter(
-                            x=bh["report_date"].astype(str),
-                            y=pd.to_numeric(bh[col], errors="coerce"),
-                            mode="lines+markers",
-                            name=label,
-                            line=dict(color=_CHART_LINE, width=2.4),
-                            marker=dict(size=6, color=_CHART_LINE),
-                            fill="tozeroy",
-                            fillcolor=_CHART_LINE_FILL,
-                        )
-                    )
-                    _style_fundamental_chart(
-                        fig_b,
-                        height=380,
-                        yaxis_title=label,
-                        xaxis_title="FDIC Call Report Date",
-                        tick_format=".2%",
-                        showlegend=False,
-                    )
-                    st.plotly_chart(fig_b, use_container_width=True, config={"displaylogo": False})
-                    bh_view = bh.copy()
-                    st.dataframe(
-                        bh_view.style.format(
-                            {"nim": "{:.2%}", "npl_ratio": "{:.2%}", "cet1_ratio": "{:.2%}"},
-                            na_rep="—",
-                        ),
-                        use_container_width=True,
-                        hide_index=True,
-                    )
-                else:
-                    st.info("暂无可用银行监管季度序列。")
-
-        else:
-            if snapshots.empty:
-                st.info("截面快照回溯表尚未生成，每次基本面任务运行会自动按日期追加记录。")
-            else:
-                snap_sector = st.selectbox(
-                    "板块",
-                    SECTOR_ORDER,
-                    index=0,
-                    key="fund_snap_sector",
-                )
-                snap_metric = st.selectbox(
-                    "回溯指标",
-                    list(METRICS.keys()),
-                    index=0,
-                    key="fund_snap_metric",
-                )
-                snap_col, _, snap_kind = METRICS[snap_metric]
-                s_df = snapshots.loc[snapshots["sector"].astype(str) == snap_sector].sort_values("as_of")
-                if snap_col not in s_df.columns or s_df[snap_col].dropna().empty:
-                    st.info(f"{snap_sector} 暂无 {snap_metric} 截面快照记录。")
-                else:
-                    fig_s = go.Figure(
-                        go.Scatter(
-                            x=s_df["as_of"].astype(str),
-                            y=pd.to_numeric(s_df[snap_col], errors="coerce"),
-                            mode="lines+markers",
-                            name=snap_metric,
-                            line=dict(color=_CHART_LINE, width=2.4),
-                            marker=dict(size=7, color=_CHART_LINE),
-                            fill="tozeroy",
-                            fillcolor=_CHART_LINE_FILL,
-                        )
-                    )
-                    _style_fundamental_chart(
-                        fig_s,
-                        height=360,
-                        yaxis_title=snap_metric,
-                        xaxis_title="Snapshot Date",
-                        tick_format=".1%" if snap_kind == "%" else None,
-                        showlegend=False,
-                    )
-                    st.plotly_chart(fig_s, use_container_width=True, config={"displaylogo": False})
-                    st.caption(f"当前已累计 {snapshots['as_of'].nunique()} 个日期截面快照，可用于追踪估值与基本面随时间的变化。")
-
     with st.expander("方法与数据质量说明"):
         st.markdown(
             f"""
@@ -871,7 +746,7 @@ def render_sector_fundamentals():
     - **Coverage**：可计算核心财务指标的公司市值 / 该板块成分股总市值。
     - **Financials**：在总览中使用专属指标：P/B、P/TBV、ROE、NIM、Equity/Assets、NPL Ratio、CET1 Ratio、Dividend Yield、ROTCE，各自配 Current/5Y Avg，再加 Coverage。NIM / NPL / CET1 来自 FDIC BankFind Suite 显式 CERT 映射并去重。
     - **Real Estate**：在总览中使用专属指标：P/B、P/NAV（留空）、P/FFO Proxy、FFO Yield Proxy、Net Debt/EBITDA、Debt/Assets、Interest Coverage、EBITDA Margin、Dividend Yield，各自配 Current/5Y Avg，再加 Coverage。FFO Proxy = Net Income + D&A，不等同于正式 NAREIT FFO/AFFO。
-    - **历史回溯**：每次定时运行自动将当日截面幂等追加至 `sp500_sector_fundamentals_snapshots.csv`，并将 20 季度 FDIC 银行监管指标保存至 `financials_bank_regulatory_history.csv`。
+    - **历史区间**：普通行业以可用完整财年序列计算；Financials 的 NIM / NPL / CET1 使用 FDIC 季度监管历史计算。
             """
         )
     

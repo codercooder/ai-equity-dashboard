@@ -41,12 +41,15 @@ jobs:
       - name: Commit EOD snapshot changes
         shell: bash
         run: |
-          if git diff --quiet -- data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_snapshots.csv && [ -f data/ai_universe_meta.json ] && git ls-files --error-unmatch data/ai_universe_meta.json >/dev/null 2>&1; then
+          if git diff --quiet -- data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_snapshots.csv data/ai_valuation_daily_snapshots.csv \
+            && [ -f data/ai_universe_meta.json ] && git ls-files --error-unmatch data/ai_universe_meta.json >/dev/null 2>&1 \
+            && [ -f data/ai_valuation_anchors.json.gz ] && git ls-files --error-unmatch data/ai_valuation_anchors.json.gz >/dev/null 2>&1 \
+            && [ -f data/ai_valuation_daily_snapshots.csv ] && git ls-files --error-unmatch data/ai_valuation_daily_snapshots.csv >/dev/null 2>&1; then
             echo "No EOD data changes (e.g. market holiday)."
-            git checkout -- data/ai_universe_meta.json 2>/dev/null || true
+            git checkout -- data/ai_universe_meta.json data/ai_valuation_anchors.json.gz 2>/dev/null || true
             exit 0
           fi
-          git add data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_meta.json data/ai_universe_snapshots.csv
+          git add data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_meta.json data/ai_universe_snapshots.csv data/ai_valuation_anchors.json.gz data/ai_valuation_daily_snapshots.csv
           if git diff --cached --quiet; then
             echo "No EOD changes staged."
             exit 0

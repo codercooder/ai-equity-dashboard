@@ -1325,8 +1325,12 @@ if active_page == "Dashboard":
         avg_vol = avg_3m_volume(volumes, ticker)
         vol_ratio = float(volume) / float(avg_vol) if volume is not None and avg_vol not in (None, 0) else None
         price_series = prices[ticker].dropna() if ticker in prices.columns else pd.Series(dtype=float)
-        fp = fundamentals.get(ticker, {}).get("forwardPE")
-        name = fundamentals.get(ticker, {}).get("longName") or configured_name
+        frec = fundamentals.get(ticker, {})
+        tpe = frec.get("trailingPE")
+        fp = frec.get("forwardPE")
+        tps = frec.get("trailingPS")
+        fps = frec.get("forwardPS")
+        name = frec.get("longName") or configured_name
         cap = caps.get(ticker)
         weight = float(cap) / float(sector_cap) if cap and sector_cap else None
 
@@ -1338,7 +1342,10 @@ if active_page == "Dashboard":
                 "Daily Return": daily_ret,
                 "Volume": volume,
                 "Vol / 3M Avg": vol_ratio,
+                "P/E (TTM)": tpe,
                 "Forward P/E": fp,
+                "P/S (TTM)": tps,
+                "Forward P/S": fps,
                 "YTD Return": return_since(price_series, latest_price, ytd=True) if latest_price else None,
                 "1M Return": return_since(price_series, latest_price, months=1) if latest_price else None,
                 "3M Return": return_since(price_series, latest_price, months=3) if latest_price else None,
@@ -1355,7 +1362,8 @@ if active_page == "Dashboard":
 
     stock_df = pd.DataFrame(rows)
     preferred_order = [
-        "Ticker", "Name", "Price", "Daily Return", "Volume", "Vol / 3M Avg", "Forward P/E",
+        "Ticker", "Name", "Price", "Daily Return", "Volume", "Vol / 3M Avg",
+        "P/E (TTM)", "Forward P/E", "P/S (TTM)", "Forward P/S",
         "YTD Return", "1M Return", "3M Return", "6M Return", "1Y Return", "3Y Return", "5Y Return",
         "Market Cap", "Index Weight", "As-Of", "Source",
     ]
@@ -1415,7 +1423,10 @@ if active_page == "Dashboard":
         "Daily Return": fmt_pct,
         "Volume": lambda x: fmt_compact(x, dollar=False),
         "Vol / 3M Avg": fmt_ratio,
+        "P/E (TTM)": fmt_pe,
         "Forward P/E": fmt_pe,
+        "P/S (TTM)": fmt_pe,
+        "Forward P/S": fmt_pe,
         "YTD Return": fmt_pct,
         "1M Return": fmt_pct,
         "3M Return": fmt_pct,
@@ -1483,13 +1494,21 @@ if active_page == "Dashboard":
     st.caption(f"所属板块：**{sector_name}**")
 
     TIME_RANGES = ["YTD", "1M", "3M", "6M", "1Y", "3Y", "5Y", "MAX"]
-    selected_range = st.radio(
-        "时间范围",
-        TIME_RANGES,
-        index=4,
-        horizontal=True,
-        key="level3_range",
-    )
+    rng_col, mean_col, earn_col = st.columns([3.4, 1.35, 1.35])
+    with rng_col:
+        selected_range = st.radio(
+            "时间范围",
+            TIME_RANGES,
+            index=4,
+            horizontal=True,
+            key="level3_range",
+        )
+    with mean_col:
+        st.markdown("<div style='height:1.65rem;'></div>", unsafe_allow_html=True)
+        show_5y_mean = st.checkbox("5年历史均值虚线", value=True, key="level4_show_5y_mean")
+    with earn_col:
+        st.markdown("<div style='height:1.65rem;'></div>", unsafe_allow_html=True)
+        show_earnings_vlines = st.checkbox("历史财报日竖虚线", value=True, key="level4_show_earnings_vlines")
 
 
 
@@ -1587,6 +1606,109 @@ if active_page == "Dashboard":
         return df.loc[df.index >= start]
 
 
+    def five_year_mean(series: pd.Series, *, positive_only: bool = False) -> float | None:
+        """Compute trailing 5-year mean on the FULL unclipped series."""
+        if series is None or series.empty:
+            return None
+        s = pd.to_numeric(series, errors="coerce").dropna()
+        if positive_only:
+            s = s[s > 0]
+        if s.empty:
+            return None
+        if isinstance(s.index, pd.DatetimeIndex):
+            last_dt = pd.Timestamp(s.index.max()).tz_localize(None)
+            s5 = s.loc[s.index >= (last_dt - pd.DateOffset(years=5))]
+            if not s5.empty:
+                s = s5
+        else:
+            # Categorical fiscal-year index (e.g. FY2021..FY2025 + TTM): take trailing 5 annual/recent points.
+            s = s.tail(5)
+        val = float(s.mean())
+        return val if np.isfinite(val) else None
+
+
+    def add_5y_mean_hline(
+        fig: go.Figure,
+        mean_val: float | None,
+        *,
+        label: str,
+        color: str = "rgba(148, 163, 184, 0.85)",
+        position: str = "top right",
+        row: int | None = None,
+        col: int | None = None,
+        secondary_y: bool | None = None,
+    ) -> None:
+        if not show_5y_mean or mean_val is None or not np.isfinite(mean_val):
+            return
+        kwargs: dict = dict(
+            y=float(mean_val),
+            line_width=1.25,
+            line_dash="dash",
+            line_color=color,
+            annotation_text=label,
+            annotation_position=position,
+            annotation_font=dict(size=10.5, color=color),
+        )
+        if row is not None and col is not None:
+            kwargs["row"] = row
+            kwargs["col"] = col
+        if secondary_y is not None:
+            kwargs["secondary_y"] = secondary_y
+        fig.add_hline(**kwargs)
+
+
+    def add_earnings_vlines(
+        fig: go.Figure,
+        earnings_df: pd.DataFrame | None,
+        x_index: pd.Index,
+        *,
+        y_top: float | None = None,
+    ) -> None:
+        """Overlay subtle vertical dashed lines at historical earnings release dates."""
+        if not show_earnings_vlines or earnings_df is None or earnings_df.empty or len(x_index) == 0:
+            return
+        if not isinstance(x_index, pd.DatetimeIndex):
+            return
+        x_min = pd.Timestamp(x_index.min()).tz_localize(None).normalize()
+        x_max = pd.Timestamp(x_index.max()).tz_localize(None).normalize()
+        marker_x: list[pd.Timestamp] = []
+        marker_y: list[float] = []
+        marker_tips: list[str] = []
+
+        for dt_raw, row in earnings_df.iterrows():
+            ed = pd.to_datetime(dt_raw, errors="coerce")
+            if pd.isna(ed):
+                continue
+            ed = pd.Timestamp(ed).tz_localize(None).normalize()
+            if x_min <= ed <= x_max:
+                fig.add_vline(
+                    x=ed.strftime("%Y-%m-%d"),
+                    line_width=1.0,
+                    line_dash="dash",
+                    line_color="rgba(59, 130, 246, 0.36)",
+                )
+                if y_top is not None and np.isfinite(y_top):
+                    q_eps = row["Quarterly EPS"] if "Quarterly EPS" in row.index else np.nan
+                    eps_txt = f" · EPS ${float(q_eps):.2f}" if pd.notna(q_eps) else ""
+                    marker_x.append(ed)
+                    marker_y.append(float(y_top))
+                    marker_tips.append(f"财报发布日 {ed.strftime('%Y-%m-%d')}{eps_txt}")
+
+        if marker_x:
+            fig.add_trace(
+                go.Scatter(
+                    x=marker_x,
+                    y=marker_y,
+                    mode="markers",
+                    name="财报发布日",
+                    marker=dict(symbol="diamond", size=6, color="#3b82f6", line=dict(color="#ffffff", width=0.7)),
+                    text=marker_tips,
+                    hovertemplate="%{text}<extra></extra>",
+                    showlegend=False,
+                )
+            )
+
+
     with st.spinner(f"加载 {level3_ticker} 图表数据…"):
         ohlcv = stock_ohlcv(level3_ticker)
         valuations = valuation_history(level3_ticker)
@@ -1608,6 +1730,7 @@ if active_page == "Dashboard":
             clip_fn=clip_to_range,
             market_events=market_events,
             eps_df=eps_df,
+            show_earnings_lines=show_earnings_vlines,
         )
         level3_divider()
 
@@ -1635,41 +1758,184 @@ if active_page == "Dashboard":
                 width = 2.6 if col == level3_ticker else 1.8
                 rel_fig.add_trace(go.Scatter(x=rel_norm.index, y=rel_norm[col], mode="lines", name=col, line=dict(width=width)))
             rel_fig.add_hline(y=100, line_width=1, line_dash="dot")
+            add_earnings_vlines(rel_fig, eps_df, rel_norm.index, y_top=float(rel_norm.max().max()))
             style_level3_chart(rel_fig, height=330, yaxis_title="Normalized = 100", showlegend=True)
             st.plotly_chart(rel_fig, use_container_width=True, config={"displaylogo": False})
-            st.caption("所有序列在所选期间的首个共同交易日归一化为100；可以直接观察个股相对 S&P 500、Nasdaq 100 和所属AI板块的 Alpha/相对强弱。")
+            st.caption("所有序列在所选期间的首个共同交易日归一化为100；蓝色竖虚线为历史财报发布日。")
         else:
             st.caption("所选区间没有足够的共同历史数据用于相对表现比较。")
     else:
         st.caption("暂时没有足够的基准历史数据用于相对表现比较。")
     level3_divider()
 
-    # 5 & 6. Daily price-driven valuation history. Yahoo provides periodic
-    # valuation snapshots; data_layer.py reconstructs a daily series by holding
-    # the latest implied forward-EPS / sales-per-share denominator between snapshots.
+    # 3 & 4. Multi-year valuation history: Trailing & Forward P/E, Trailing & Forward P/S
+    # with 5-year historical mean horizontal dashed lines and historical earnings date vertical dashed lines.
     visible_val = clip_to_range(valuations, selected_range) if not valuations.empty else valuations
+    single_fund = fundamentals_for((level3_ticker,)).get(level3_ticker, {})
 
-    level3_heading(3, f"{level3_ticker} Forward P/E")
-    if visible_val is not None and not visible_val.empty and "Forward P/E" in visible_val.columns and visible_val["Forward P/E"].notna().any():
-        pe_data = visible_val["Forward P/E"].dropna()
-        pe_fig = go.Figure(go.Scatter(x=pe_data.index, y=pe_data.values, mode="lines", name="Forward P/E"))
-        style_level3_chart(pe_fig, height=285, yaxis_title="Forward P/E (x)", showlegend=False)
+    level3_heading(3, f"{level3_ticker} P/E & Forward P/E")
+    tpe_full = valuations["Trailing P/E"].dropna() if ("Trailing P/E" in valuations.columns) else pd.Series(dtype=float)
+    fpe_full = valuations["Forward P/E"].dropna() if ("Forward P/E" in valuations.columns) else pd.Series(dtype=float)
+    tpe_vis = visible_val["Trailing P/E"].dropna() if (visible_val is not None and "Trailing P/E" in visible_val.columns) else pd.Series(dtype=float)
+    fpe_vis = visible_val["Forward P/E"].dropna() if (visible_val is not None and "Forward P/E" in visible_val.columns) else pd.Series(dtype=float)
+    cur_tpe = float(tpe_full.iloc[-1]) if not tpe_full.empty else single_fund.get("trailingPE")
+    cur_fpe = float(fpe_full.iloc[-1]) if not fpe_full.empty else single_fund.get("forwardPE")
+
+    if not tpe_vis.empty or len(fpe_vis) >= 2:
+        pe_fig = go.Figure()
+        y_vals_pe: list[float] = []
+        x_idx_pe = tpe_vis.index if not tpe_vis.empty else fpe_vis.index
+
+        if not tpe_vis.empty:
+            pe_fig.add_trace(
+                go.Scatter(
+                    x=tpe_vis.index,
+                    y=tpe_vis.values,
+                    mode="lines",
+                    name="P/E (TTM)",
+                    line=dict(color="#3b82f6", width=2.1),
+                    hovertemplate="%{y:.1f}x<extra>P/E (TTM)</extra>",
+                )
+            )
+            y_vals_pe.extend(tpe_vis.values.tolist())
+
+        if len(fpe_vis) >= 2:
+            pe_fig.add_trace(
+                go.Scatter(
+                    x=fpe_vis.index,
+                    y=fpe_vis.values,
+                    mode="lines",
+                    name="Forward P/E",
+                    line=dict(color="#f59e0b", width=1.9),
+                    hovertemplate="%{y:.1f}x<extra>Forward P/E</extra>",
+                )
+            )
+            y_vals_pe.extend(fpe_vis.values.tolist())
+        elif cur_fpe is not None and np.isfinite(float(cur_fpe)):
+            pe_fig.add_hline(
+                y=float(cur_fpe),
+                line_width=1.4,
+                line_dash="dot",
+                line_color="#f59e0b",
+                annotation_text=f"当前 Forward P/E {float(cur_fpe):.1f}x",
+                annotation_position="bottom right",
+                annotation_font=dict(size=10.5, color="#f59e0b"),
+            )
+            y_vals_pe.append(float(cur_fpe))
+
+        pe_5y = five_year_mean(tpe_full, positive_only=True)
+        fpe_5y = five_year_mean(fpe_full, positive_only=True) if len(fpe_full) >= 40 else None
+        if pe_5y is not None:
+            add_5y_mean_hline(pe_fig, pe_5y, label=f"5Y 均值 (TTM P/E): {pe_5y:.1f}x", color="rgba(148, 163, 184, 0.90)", position="top right")
+            y_vals_pe.append(pe_5y)
+        if fpe_5y is not None:
+            add_5y_mean_hline(pe_fig, fpe_5y, label=f"5Y 均值 (Fwd P/E): {fpe_5y:.1f}x", color="rgba(245, 158, 11, 0.80)", position="bottom right")
+            y_vals_pe.append(fpe_5y)
+
+        add_earnings_vlines(pe_fig, eps_df, x_idx_pe, y_top=max(y_vals_pe) if y_vals_pe else None)
+        style_level3_chart(pe_fig, height=320, yaxis_title="P/E (x)", showlegend=True)
         st.plotly_chart(pe_fig, use_container_width=True, config={"displaylogo": False})
+
+        pe_summary = []
+        if cur_tpe is not None and np.isfinite(float(cur_tpe)):
+            pe_summary.append(f"当前 P/E (TTM)：**{float(cur_tpe):.1f}x**")
+        if cur_fpe is not None and np.isfinite(float(cur_fpe)):
+            pe_summary.append(f"当前 Forward P/E：**{float(cur_fpe):.1f}x**")
+        if pe_5y is not None:
+            diff_note = (
+                f"（较5年均值 {(float(cur_tpe)/pe_5y - 1.0):+.1%}）"
+                if (cur_tpe is not None and np.isfinite(float(cur_tpe)) and pe_5y > 0)
+                else ""
+            )
+            pe_summary.append(f"5年均值 (TTM)：**{pe_5y:.1f}x**{diff_note}")
+        st.caption(" · ".join(pe_summary) + "。数据来源：Finnhub 季度基本面序列 + Yahoo 估值快照 + 每日盘后沉淀。")
     else:
-        st.caption(f"{level3_ticker}：所选时间范围内暂无可用的 Forward P/E 历史数据。")
+        st.caption(
+            f"{level3_ticker}：暂无可用的 P/E 历史序列"
+            + (f"（当前 Forward P/E: {fmt_pe(cur_fpe)}）" if cur_fpe else "。")
+        )
     level3_divider()
 
-    level3_heading(4, f"{level3_ticker} Price / Sales")
-    if visible_val is not None and not visible_val.empty and "Price/Sales" in visible_val.columns and visible_val["Price/Sales"].notna().any():
-        ps_data = visible_val["Price/Sales"].dropna()
-        ps_fig = go.Figure(go.Scatter(x=ps_data.index, y=ps_data.values, mode="lines", name="Price/Sales"))
-        style_level3_chart(ps_fig, height=285, yaxis_title="Price / Sales (x)", showlegend=False)
+    level3_heading(4, f"{level3_ticker} P/S & Forward P/S")
+    tps_full = valuations["Trailing P/S"].dropna() if ("Trailing P/S" in valuations.columns) else pd.Series(dtype=float)
+    fps_full = valuations["Forward P/S"].dropna() if ("Forward P/S" in valuations.columns) else pd.Series(dtype=float)
+    tps_vis = visible_val["Trailing P/S"].dropna() if (visible_val is not None and "Trailing P/S" in visible_val.columns) else pd.Series(dtype=float)
+    fps_vis = visible_val["Forward P/S"].dropna() if (visible_val is not None and "Forward P/S" in visible_val.columns) else pd.Series(dtype=float)
+    cur_tps = float(tps_full.iloc[-1]) if not tps_full.empty else single_fund.get("trailingPS")
+    cur_fps = float(fps_full.iloc[-1]) if not fps_full.empty else single_fund.get("forwardPS")
+
+    if not tps_vis.empty or len(fps_vis) >= 2:
+        ps_fig = go.Figure()
+        y_vals_ps: list[float] = []
+        x_idx_ps = tps_vis.index if not tps_vis.empty else fps_vis.index
+
+        if not tps_vis.empty:
+            ps_fig.add_trace(
+                go.Scatter(
+                    x=tps_vis.index,
+                    y=tps_vis.values,
+                    mode="lines",
+                    name="P/S (TTM)",
+                    line=dict(color="#3b82f6", width=2.1),
+                    hovertemplate="%{y:.1f}x<extra>P/S (TTM)</extra>",
+                )
+            )
+            y_vals_ps.extend(tps_vis.values.tolist())
+
+        if len(fps_vis) >= 2:
+            ps_fig.add_trace(
+                go.Scatter(
+                    x=fps_vis.index,
+                    y=fps_vis.values,
+                    mode="lines",
+                    name="Forward P/S",
+                    line=dict(color="#f59e0b", width=1.9),
+                    hovertemplate="%{y:.1f}x<extra>Forward P/S</extra>",
+                )
+            )
+            y_vals_ps.extend(fps_vis.values.tolist())
+        elif cur_fps is not None and np.isfinite(float(cur_fps)):
+            ps_fig.add_hline(
+                y=float(cur_fps),
+                line_width=1.4,
+                line_dash="dot",
+                line_color="#f59e0b",
+                annotation_text=f"当前 Forward P/S {float(cur_fps):.1f}x",
+                annotation_position="bottom right",
+                annotation_font=dict(size=10.5, color="#f59e0b"),
+            )
+            y_vals_ps.append(float(cur_fps))
+
+        ps_5y = five_year_mean(tps_full, positive_only=True)
+        if ps_5y is not None:
+            add_5y_mean_hline(ps_fig, ps_5y, label=f"5Y 均值 (TTM P/S): {ps_5y:.1f}x", color="rgba(148, 163, 184, 0.90)", position="top right")
+            y_vals_ps.append(ps_5y)
+
+        add_earnings_vlines(ps_fig, eps_df, x_idx_ps, y_top=max(y_vals_ps) if y_vals_ps else None)
+        style_level3_chart(ps_fig, height=320, yaxis_title="P/S (x)", showlegend=True)
         st.plotly_chart(ps_fig, use_container_width=True, config={"displaylogo": False})
+
+        ps_summary = []
+        if cur_tps is not None and np.isfinite(float(cur_tps)):
+            ps_summary.append(f"当前 P/S (TTM)：**{float(cur_tps):.1f}x**")
+        if cur_fps is not None and np.isfinite(float(cur_fps)):
+            ps_summary.append(f"当前 Forward P/S：**{float(cur_fps):.1f}x**")
+        if ps_5y is not None:
+            diff_note = (
+                f"（较5年均值 {(float(cur_tps)/ps_5y - 1.0):+.1%}）"
+                if (cur_tps is not None and np.isfinite(float(cur_tps)) and ps_5y > 0)
+                else ""
+            )
+            ps_summary.append(f"5年均值 (TTM)：**{ps_5y:.1f}x**{diff_note}")
+        st.caption(" · ".join(ps_summary) + "。Forward P/S = 当前市值 ÷ 一致预期营收，由每日盘后 Action 逐日沉淀历史曲线。")
     else:
-        st.caption(f"{level3_ticker}：所选时间范围内暂无可用的 Price/Sales 历史数据。")
+        st.caption(
+            f"{level3_ticker}：暂无可用的 P/S 历史序列"
+            + (f"（当前 Forward P/S: {fmt_pe(cur_fps)}）" if cur_fps else "。")
+        )
     level3_divider()
 
-    # 6. EPS. Use reported quarterly EPS; TTM EPS is the rolling sum of four
+    # 5. EPS. Use reported quarterly EPS; TTM EPS is the rolling sum of four
     # reported quarters, which is a useful common earnings-per-share trend measure.
     visible_eps = clip_to_range(eps_df, selected_range) if not eps_df.empty else eps_df
     level3_heading(5, f"{level3_ticker} EPS — Reported Quarterly / TTM")
@@ -1700,10 +1966,13 @@ if active_page == "Dashboard":
                     name="TTM EPS",
                 )
             )
+        eps_ttm_5y = five_year_mean(eps_df["TTM EPS"]) if ("TTM EPS" in eps_df.columns) else None
+        if eps_ttm_5y is not None:
+            add_5y_mean_hline(eps_fig, eps_ttm_5y, label=f"5Y 均值 (TTM EPS): ${eps_ttm_5y:.2f}", color="rgba(148, 163, 184, 0.90)", position="top right")
         eps_fig.add_hline(y=0, line_width=1, line_dash="dot")
         style_level3_chart(eps_fig, height=330, yaxis_title="EPS", showlegend=True)
         st.plotly_chart(eps_fig, use_container_width=True, config={"displaylogo": False})
-        st.caption("EPS口径：Yahoo reported quarterly EPS；TTM EPS = 最近4个季度 reported EPS 之和。历史不足时不回填。")
+        st.caption("EPS口径：Yahoo + 离线沉淀 reported quarterly EPS；TTM EPS = 最近4个季度 reported EPS 之和。")
     else:
         st.caption(f"{level3_ticker}：所选时间范围内暂无可用的 EPS 历史数据。")
 
@@ -1824,6 +2093,9 @@ if active_page == "Dashboard":
                 line=dict(width=2.4),
             )
         )
+        fcf_5y = five_year_mean(finance_view["FCF $B"])
+        if fcf_5y is not None:
+            add_5y_mean_hline(cash_fig, fcf_5y, label=f"5Y 均值 (FCF): ${fcf_5y:.1f}B", color="rgba(148, 163, 184, 0.90)", position="top right")
         cash_fig.add_hline(y=0, line_width=1, line_dash="dot")
         style_level3_chart(cash_fig, height=360, yaxis_title="USD bn", showlegend=True)
         cash_fig.update_layout(barmode="relative")
@@ -1851,6 +2123,9 @@ if active_page == "Dashboard":
                     textposition="top center",
                 )
             )
+        fcf_margin_5y = five_year_mean(pd.to_numeric(finance_view["FCF Margin"], errors="coerce") * 100.0)
+        if fcf_margin_5y is not None:
+            add_5y_mean_hline(conversion_fig, fcf_margin_5y, label=f"5Y 均值 (FCF Margin): {fcf_margin_5y:.1f}%", color="rgba(148, 163, 184, 0.90)", position="top right")
         conversion_fig.add_hline(y=0, line_width=1, line_dash="dot")
         conversion_fig.add_hline(
             y=100,
@@ -1892,6 +2167,9 @@ if active_page == "Dashboard":
             row=1,
             col=1,
         )
+        debt_b_5y = five_year_mean(debt_b)
+        if debt_b_5y is not None:
+            add_5y_mean_hline(leverage_fig, debt_b_5y, label=f"5Y 均值 (Debt): ${debt_b_5y:.1f}B", color="rgba(148, 163, 184, 0.90)", position="top right", row=1, col=1)
 
         debt_assets = pd.to_numeric(finance_view["Gross Debt/Assets"], errors="coerce") * 100.0
         net_debt_ebitda = pd.to_numeric(finance_view["Net Debt/EBITDA"], errors="coerce")
@@ -1922,6 +2200,9 @@ if active_page == "Dashboard":
             col=1,
             secondary_y=True,
         )
+        da_5y = five_year_mean(debt_assets)
+        if da_5y is not None:
+            add_5y_mean_hline(leverage_fig, da_5y, label=f"5Y 均值 (Debt/Assets): {da_5y:.1f}%", color="rgba(148, 163, 184, 0.88)", position="top right", row=2, col=1, secondary_y=False)
         leverage_fig.add_hline(y=0, line_width=1, line_dash="dot", row=2, col=1)
         leverage_fig.update_layout(
             height=530,

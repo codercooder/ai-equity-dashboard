@@ -377,6 +377,7 @@ def render_synchronized_stock_technicals(
     clip_fn,
     market_events: list[dict] | None = None,
     eps_df: pd.DataFrame | None = None,
+    show_earnings_lines: bool = True,
 ) -> None:
     """Render a Fed-Policy-Dashboard-style synchronized multi-panel technicals workbench."""
     st.markdown(
@@ -698,8 +699,8 @@ def render_synchronized_stock_technicals(
                 col=1,
             )
 
-    # Optional Important Events overlay (earnings + major market events)
-    if show_events:
+    # Historical earnings release dates (vertical dashed lines) + optional Macro Important Events
+    if show_earnings_lines or show_events:
         x_min = pd.Timestamp(visible.index.min()).tz_localize(None)
         x_max = pd.Timestamp(visible.index.max()).tz_localize(None)
         y_top = float(pd.to_numeric(visible["High"], errors="coerce").max())
@@ -707,7 +708,7 @@ def render_synchronized_stock_technicals(
         event_y: list[float] = []
         event_tips: list[str] = []
 
-        if eps_df is not None and not eps_df.empty:
+        if show_earnings_lines and eps_df is not None and not eps_df.empty:
             eps_dates = eps_df["Date"] if "Date" in eps_df.columns else eps_df.index
             for idx_i, raw_ed in enumerate(eps_dates):
                 ed = pd.to_datetime(raw_ed, errors="coerce")
@@ -723,37 +724,38 @@ def render_synchronized_stock_technicals(
                         row=r_price,
                         col=1,
                         line_width=1.0,
-                        line_dash="dot",
-                        line_color="rgba(59, 130, 246, 0.50)",
+                        line_dash="dash",
+                        line_color="rgba(59, 130, 246, 0.45)",
                     )
                     q_eps = eps_df["Quarterly EPS"].iloc[idx_i] if "Quarterly EPS" in eps_df.columns else np.nan
-                    eps_txt = f" (EPS ${float(q_eps):.2f})" if pd.notna(q_eps) else ""
+                    eps_txt = f" · EPS ${float(q_eps):.2f}" if pd.notna(q_eps) else ""
                     event_x.append(snapped)
                     event_y.append(y_top)
-                    event_tips.append(f"财报披露{eps_txt}")
+                    event_tips.append(f"财报发布日 {ed.strftime('%Y-%m-%d')}{eps_txt}")
 
-        for ev in (market_events or []):
-            if ev.get("kind") == "range":
-                continue
-            ed = pd.to_datetime(ev.get("date"), errors="coerce")
-            if pd.isna(ed):
-                continue
-            ed = pd.Timestamp(ed).tz_localize(None).normalize()
-            if x_min <= ed <= x_max:
-                snapped = _snap_to_trading_day(ed, visible.index)
-                if snapped is None:
+        if show_events:
+            for ev in (market_events or []):
+                if ev.get("kind") == "range":
                     continue
-                fig.add_vline(
-                    x=snapped.strftime("%Y-%m-%d"),
-                    row=r_price,
-                    col=1,
-                    line_width=1.0,
-                    line_dash="dot",
-                    line_color="rgba(148, 163, 184, 0.48)",
-                )
-                event_x.append(snapped)
-                event_y.append(y_top)
-                event_tips.append(str(ev.get("label") or "重要事件"))
+                ed = pd.to_datetime(ev.get("date"), errors="coerce")
+                if pd.isna(ed):
+                    continue
+                ed = pd.Timestamp(ed).tz_localize(None).normalize()
+                if x_min <= ed <= x_max:
+                    snapped = _snap_to_trading_day(ed, visible.index)
+                    if snapped is None:
+                        continue
+                    fig.add_vline(
+                        x=snapped.strftime("%Y-%m-%d"),
+                        row=r_price,
+                        col=1,
+                        line_width=1.0,
+                        line_dash="dot",
+                        line_color="rgba(148, 163, 184, 0.48)",
+                    )
+                    event_x.append(snapped)
+                    event_y.append(y_top)
+                    event_tips.append(str(ev.get("label") or "重要事件"))
 
         if event_x:
             fig.add_trace(
@@ -762,9 +764,9 @@ def render_synchronized_stock_technicals(
                     y=event_y,
                     mode="markers",
                     name="Events",
-                    marker=dict(symbol="diamond", size=7, color="#3b82f6", line=dict(color="#ffffff", width=0.8)),
+                    marker=dict(symbol="diamond", size=6.5, color="#3b82f6", line=dict(color="#ffffff", width=0.8)),
                     text=event_tips,
-                    hovertemplate="%{text}<extra>Event</extra>",
+                    hovertemplate="%{text}<extra></extra>",
                     showlegend=False,
                 ),
                 row=r_price,

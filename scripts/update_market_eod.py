@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import sys
@@ -27,6 +28,8 @@ STOCKS_VOL_PATH = DATA_DIR / "ai_stocks_eod_volume.csv.gz"
 BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
 META_PATH = DATA_DIR / "ai_universe_meta.json"
 SNAPSHOTS_PATH = DATA_DIR / "ai_universe_snapshots.csv"
+VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
+VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
 
 HISTORY_START = "2020-06-01"
 BENCHMARK_TICKERS = [
@@ -317,7 +320,7 @@ def _finnhub_get_json(path: str, params: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def fetch_finnhub_profiles(tickers: list[str], api_key: str) -> dict[str, dict[str, Any]]:
+def fetch_finnhub_profiles(tickers: list[str], api_key: str) -> tuple[dict[str, dict[str, Any]], dict[str, float]]:
     """Fetch Finnhub /stock/profile2 for all tickers and convert non-USD market caps to USD."""
     raw_profiles: dict[str, dict[str, Any]] = {}
     non_usd_ccys: set[str] = set()
@@ -349,6 +352,81 @@ def fetch_finnhub_profiles(tickers: list[str], api_key: str) -> dict[str, dict[s
             "profile_currency": ccy,
             "name": str(prof["name"]).strip() if prof.get("name") else None,
         }
+    return out, fx_rates
+
+
+def _merge_anchor_pairs(
+    existing: list[list[Any]] | None,
+    fresh: list[tuple[str, float]],
+    *,
+    max_val: float = 2000.0,
+) -> list[list[Any]]:
+    merged: dict[str, float] = {}
+    for item in existing or []:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            val = _finite(item[1])
+            if item[0] and val is not None and 0 < val <= max_val:
+                merged[str(item[0])[:10]] = round(float(val), 4)
+    for dt_str, val in fresh:
+        v = _finite(val)
+        if dt_str and v is not None and 0 < v <= max_val:
+            merged[str(dt_str)[:10]] = round(float(v), 4)
+    return [[d, merged[d]] for d in sorted(merged.keys())]
+
+
+def _merge_earnings_dates(
+    existing: list[list[Any]] | None,
+    fresh: list[tuple[str, float | None]],
+) -> list[list[Any]]:
+    raw: dict[str, float | None] = {}
+    for item in existing or []:
+        if isinstance(item, (list, tuple)) and len(item) >= 1 and item[0]:
+            val = _finite(item[1]) if len(item) >= 2 else None
+            raw[str(item[0])[:10]] = round(float(val), 4) if val is not None else None
+    for dt_str, val in fresh:
+        if dt_str:
+            v = _finite(val)
+            dkey = str(dt_str)[:10]
+            if dkey not in raw or (v is not None and raw[dkey] is None):
+                raw[dkey] = round(float(v), 4) if v is not None else None
+
+    # Deduplicate near-duplicate earnings announcements within 35 days.
+    dedup: list[list[Any]] = []
+    for dkey in sorted(raw.keys()):
+        try:
+            dt_cur = pd.Timestamp(dkey)
+        except Exception:
+            continue
+        if dedup and (dt_cur - pd.Timestamp(dedup[-1][0])).days < 35:
+            # Prefer entry that has reported EPS value.
+            if raw[dkey] is not None or dedup[-1][1] is None:
+                dedup[-1] = [dkey, raw[dkey]]
+        else:
+            dedup.append([dkey, raw[dkey]])
+    return dedup
+
+
+def _extract_finnhub_series(metric_payload: dict[str, Any], key: str, *, max_val: float) -> list[tuple[str, float]]:
+    series_root = metric_payload.get("series") if isinstance(metric_payload, dict) else None
+    if not isinstance(series_root, dict):
+        return []
+    out: list[tuple[str, float]] = []
+    for freq_key in ("quarterly", "annual"):
+        bucket = series_root.get(freq_key)
+        if not isinstance(bucket, dict):
+            continue
+        items = bucket.get(key)
+        if not isinstance(items, list):
+            continue
+        for row in items:
+            if not isinstance(row, dict):
+                continue
+            period = row.get("period")
+            val = _finite(row.get("v"))
+            if period and val is not None and 0 < val <= max_val:
+                out.append((str(period)[:10], float(val)))
+        if freq_key == "quarterly" and len(out) >= 8:
+            break
     return out
 
 
@@ -357,14 +435,24 @@ def fetch_ticker_fundamentals(
     *,
     finnhub_key: str | None,
     finnhub_profile: dict[str, Any] | None,
+    fx_rates: dict[str, float],
     prev_meta: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
-    """Fetch USD market cap, forward P/E, and display name with fallback to prior USD meta."""
+    prev_anchors: dict[str, Any],
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Fetch USD market cap, 4 valuation multiples, multi-year anchors, and earnings dates."""
     mcap = None
+    trailing_pe = None
     fwd_pe = None
+    trailing_ps = None
+    fwd_ps = None
     name = None
     profile_ccy = "USD"
     source_parts: list[str] = []
+
+    pe_ttm_fresh: list[tuple[str, float]] = []
+    pe_fwd_fresh: list[tuple[str, float]] = []
+    ps_ttm_fresh: list[tuple[str, float]] = []
+    earnings_fresh: list[tuple[str, float | None]] = []
 
     if finnhub_profile:
         profile_ccy = finnhub_profile.get("profile_currency") or "USD"
@@ -374,65 +462,200 @@ def fetch_ticker_fundamentals(
         if finnhub_profile.get("name"):
             name = finnhub_profile["name"]
 
-    # Check Finnhub /stock/metric for forwardPE when available on free tier.
+    # Finnhub /stock/metric returns BOTH current multiples AND 5-10y quarterly series in 1 call!
     if finnhub_key:
         metric_payload = _finnhub_get_json("/stock/metric", {"symbol": ticker, "metric": "all", "token": finnhub_key})
         metric = metric_payload.get("metric") if isinstance(metric_payload, dict) else None
         if isinstance(metric, dict):
+            tpe_fh = _finite(metric.get("peTTM")) or _finite(metric.get("peBasicExclExtraTTM")) or _finite(metric.get("peNormalizedAnnual"))
+            if tpe_fh is not None and 0 < tpe_fh < 2000:
+                trailing_pe = tpe_fh
             fpe_fh = _finite(metric.get("forwardPE"))
             if fpe_fh is not None and 0 < fpe_fh < 2000:
                 fwd_pe = fpe_fh
-                if "finnhub" not in source_parts:
-                    source_parts.append("finnhub")
+            tps_fh = _finite(metric.get("psTTM")) or _finite(metric.get("psAnnual"))
+            if tps_fh is not None and 0 < tps_fh < 500:
+                trailing_ps = tps_fh
+            if any(x is not None for x in (trailing_pe, fwd_pe, trailing_ps)) and "finnhub" not in source_parts:
+                source_parts.append("finnhub")
 
-    # Yahoo fills forwardPE (when Finnhub doesn't have it) and acts as fallback for USD marketCap/name.
-    if mcap is None or fwd_pe is None or not name:
-        for attempt in range(2):
+        pe_ttm_fresh.extend(_extract_finnhub_series(metric_payload, "pe", max_val=1000.0))
+        ps_ttm_fresh.extend(_extract_finnhub_series(metric_payload, "ps", max_val=300.0))
+
+    # Yahoo: compute Forward P/S from revenue_estimate, fill missing multiples,
+    # and harvest historical Forward P/E snapshots + earnings release dates.
+    try:
+        obj = yf.Ticker(ticker)
+        if mcap is None:
             try:
-                obj = yf.Ticker(ticker)
-                if mcap is None:
-                    try:
-                        fi = obj.fast_info
-                        raw_mc = fi.get("market_cap") if hasattr(fi, "get") else getattr(fi, "market_cap", None)
-                        fi_ccy = str((fi.get("currency") if hasattr(fi, "get") else getattr(fi, "currency", None)) or "USD").upper()
-                        mc = _finite(raw_mc)
-                        if mc is not None and mc > 0 and fi_ccy == "USD":
-                            mcap = mc
-                            source_parts.append("yahoo")
-                    except Exception:
-                        pass
-                if fwd_pe is None or mcap is None or not name:
-                    info = obj.info or {}
-                    if mcap is None:
-                        info_ccy = str(info.get("currency") or "USD").upper()
-                        mc = _finite(info.get("marketCap"))
-                        if mc is not None and mc > 0 and info_ccy == "USD":
-                            mcap = mc
-                            source_parts.append("yahoo")
-                    if fwd_pe is None:
-                        fpe = _finite(info.get("forwardPE"))
-                        if fpe is not None and 0 < fpe < 2000:
-                            fwd_pe = fpe
-                            if "yahoo" not in source_parts:
-                                source_parts.append("yahoo")
-                    if not name:
-                        name = info.get("longName") or info.get("shortName")
-                break
+                fi = obj.fast_info
+                raw_mc = fi.get("market_cap") if hasattr(fi, "get") else getattr(fi, "market_cap", None)
+                fi_ccy = str((fi.get("currency") if hasattr(fi, "get") else getattr(fi, "currency", None)) or "USD").upper()
+                mc = _finite(raw_mc)
+                if mc is not None and mc > 0 and fi_ccy == "USD":
+                    mcap = mc
+                    source_parts.append("yahoo")
             except Exception:
-                if attempt == 0:
-                    time.sleep(0.6)
+                pass
+
+        info: dict[str, Any] = {}
+        if any(x is None for x in (mcap, trailing_pe, fwd_pe, trailing_ps)) or not name:
+            try:
+                info = obj.info or {}
+            except Exception:
+                info = {}
+
+        if info:
+            if mcap is None:
+                info_ccy = str(info.get("currency") or "USD").upper()
+                mc = _finite(info.get("marketCap"))
+                if mc is not None and mc > 0 and info_ccy == "USD":
+                    mcap = mc
+                    source_parts.append("yahoo")
+            if trailing_pe is None:
+                tpe = _finite(info.get("trailingPE"))
+                if tpe is not None and 0 < tpe < 2000:
+                    trailing_pe = tpe
+                    if "yahoo" not in source_parts:
+                        source_parts.append("yahoo")
+            if fwd_pe is None:
+                fpe = _finite(info.get("forwardPE"))
+                if fpe is not None and 0 < fpe < 2000:
+                    fwd_pe = fpe
+                    if "yahoo" not in source_parts:
+                        source_parts.append("yahoo")
+            if trailing_ps is None:
+                tps = _finite(info.get("priceToSalesTrailing12Months"))
+                if tps is not None and 0 < tps < 500:
+                    trailing_ps = tps
+                    if "yahoo" not in source_parts:
+                        source_parts.append("yahoo")
+            if not name:
+                name = info.get("longName") or info.get("shortName")
+
+        # Forward P/S from Yahoo consensus FY1/FY2 revenue_estimate
+        if mcap is not None and mcap > 0:
+            try:
+                rev_est = obj.revenue_estimate
+                if isinstance(rev_est, pd.DataFrame) and not rev_est.empty and "avg" in rev_est.columns:
+                    raw_rev = None
+                    for row_key in ("0y", "+1y"):
+                        if row_key in rev_est.index:
+                            cand = _finite(rev_est.loc[row_key, "avg"])
+                            if cand is not None and cand > 0:
+                                raw_rev = cand
+                                break
+                    if raw_rev is not None and raw_rev > 0:
+                        fin_ccy = str(info.get("financialCurrency") or profile_ccy or "USD").strip().upper()
+                        rev_usd = raw_rev
+                        if fin_ccy != "USD" and fin_ccy in fx_rates and fx_rates[fin_ccy] > 0:
+                            # Test whether Yahoo already converted or kept financialCurrency
+                            ps_direct = mcap / raw_rev
+                            ps_fx = mcap / (raw_rev / fx_rates[fin_ccy])
+                            if trailing_ps is not None and trailing_ps > 0:
+                                rev_usd = (raw_rev / fx_rates[fin_ccy]) if abs(ps_fx - trailing_ps) < abs(ps_direct - trailing_ps) else raw_rev
+                            else:
+                                rev_usd = raw_rev / fx_rates[fin_ccy]
+                        cand_fps = mcap / rev_usd
+                        if 0 < cand_fps < 500:
+                            # Guard against currency mismatch when trailing_ps is known
+                            if trailing_ps is None or (0.12 <= cand_fps / trailing_ps <= 4.0):
+                                fwd_ps = cand_fps
+            except Exception:
+                pass
+
+        # Historical Yahoo valuation snapshots (Forward P/E, Trailing P/E, Price/Sales)
+        for freq_opt in ("monthly", "quarterly"):
+            try:
+                vtable = obj.get_valuation_measures(freq=freq_opt, periods=None)
+                if isinstance(vtable, pd.DataFrame) and not vtable.empty:
+                    today_s = datetime.now(timezone.utc).date().isoformat()
+                    for col in vtable.columns:
+                        dt_s = today_s if str(col).lower() == "current" else None
+                        if dt_s is None:
+                            parsed = pd.to_datetime(str(col), errors="coerce")
+                            if pd.isna(parsed):
+                                continue
+                            dt_s = pd.Timestamp(parsed).date().isoformat()
+                        for row_lbl, target_list, cap_v in (
+                            ("Trailing P/E", pe_ttm_fresh, 1000.0),
+                            ("Forward P/E", pe_fwd_fresh, 1000.0),
+                            ("Price/Sales", ps_ttm_fresh, 300.0),
+                        ):
+                            if row_lbl in vtable.index:
+                                val = _finite(vtable.loc[row_lbl, col])
+                                if val is not None and 0 < val <= cap_v:
+                                    target_list.append((dt_s, float(val)))
+                    break
+            except Exception:
+                continue
+
+        # Historical earnings release dates (past reported only)
+        try:
+            ed_df = obj.get_earnings_dates(limit=60)
+            if isinstance(ed_df, pd.DataFrame) and not ed_df.empty:
+                rep_col = next((c for c in ("Reported EPS", "reportedEPS", "epsActual") if c in ed_df.columns), None)
+                today_ts = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
+                for raw_idx, row in ed_df.iterrows():
+                    dt_p = pd.to_datetime(raw_idx, errors="coerce")
+                    if pd.isna(dt_p):
+                        continue
+                    try:
+                        dt_p = dt_p.tz_localize(None)
+                    except TypeError:
+                        dt_p = dt_p.tz_convert(None)
+                    rep_val = _finite(row[rep_col]) if rep_col else None
+                    if dt_p.normalize() <= today_ts and (rep_val is not None or rep_col is None):
+                        earnings_fresh.append((dt_p.date().isoformat(), rep_val))
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    # Fallback to Finnhub /stock/earnings if Yahoo earnings dates were unavailable
+    if not earnings_fresh and finnhub_key:
+        try:
+            r = requests.get(
+                f"{FINNHUB_BASE}/stock/earnings",
+                params={"symbol": ticker, "token": finnhub_key},
+                timeout=10,
+            )
+            if r.ok:
+                arr = r.json()
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict) and item.get("period"):
+                            earnings_fresh.append((str(item["period"])[:10], _finite(item.get("actual"))))
+        except Exception:
+            pass
 
     prior = prev_meta.get(ticker, {}) if isinstance(prev_meta, dict) else {}
-    # Only reuse prior market_cap if it was explicitly verified as USD.
+    prior_a = prev_anchors.get(ticker, {}) if isinstance(prev_anchors, dict) else {}
+
     prior_usd_mcap = prior.get("market_cap") if prior.get("market_cap_currency") == "USD" else None
-    return ticker, {
+    final_tpe = trailing_pe if trailing_pe is not None else prior.get("trailing_pe")
+    final_fpe = fwd_pe if fwd_pe is not None else prior.get("forward_pe")
+    final_tps = trailing_ps if trailing_ps is not None else prior.get("trailing_ps")
+    final_fps = fwd_ps if fwd_ps is not None else prior.get("forward_ps")
+
+    meta_rec = {
         "market_cap": mcap if mcap is not None else prior_usd_mcap,
         "market_cap_currency": "USD",
         "profile_currency": profile_ccy,
-        "forward_pe": fwd_pe if fwd_pe is not None else prior.get("forward_pe"),
+        "trailing_pe": round(float(final_tpe), 4) if _finite(final_tpe) is not None else None,
+        "forward_pe": round(float(final_fpe), 4) if _finite(final_fpe) is not None else None,
+        "trailing_ps": round(float(final_tps), 4) if _finite(final_tps) is not None else None,
+        "forward_ps": round(float(final_fps), 4) if _finite(final_fps) is not None else None,
         "long_name": name or prior.get("long_name") or NAME_MAP.get(ticker, ticker),
         "meta_source": "+".join(dict.fromkeys(source_parts)) or prior.get("meta_source") or "fallback",
     }
+    anchor_rec = {
+        "pe_ttm": _merge_anchor_pairs(prior_a.get("pe_ttm"), pe_ttm_fresh, max_val=1000.0),
+        "pe_fwd": _merge_anchor_pairs(prior_a.get("pe_fwd"), pe_fwd_fresh, max_val=1000.0),
+        "ps_ttm": _merge_anchor_pairs(prior_a.get("ps_ttm"), ps_ttm_fresh, max_val=300.0),
+        "earnings_dates": _merge_earnings_dates(prior_a.get("earnings_dates"), earnings_fresh),
+    }
+    return ticker, meta_rec, anchor_rec
 
 
 def _upsert_universe_snapshots(
@@ -582,7 +805,7 @@ def main() -> int:
 
     # Batch-fetch Finnhub profiles first so all non-USD currencies (e.g. TWD, KRW)
     # are converted to USD using one Yahoo FX call.
-    finnhub_profiles = fetch_finnhub_profiles(ALL_TICKERS, fh_key) if fh_key else {}
+    finnhub_profiles, fx_rates = fetch_finnhub_profiles(ALL_TICKERS, fh_key) if fh_key else ({}, {})
 
     # Pre-warm Yahoo's cookie/crumb once on the main thread before spawning workers.
     try:
@@ -590,8 +813,19 @@ def main() -> int:
     except Exception:
         pass
 
+    old_anchors: dict[str, Any] = {}
+    if VALUATION_ANCHORS_PATH.exists():
+        try:
+            with gzip.open(VALUATION_ANCHORS_PATH, "rt", encoding="utf-8") as fh:
+                loaded_a = json.load(fh)
+                if isinstance(loaded_a, dict):
+                    old_anchors = loaded_a.get("tickers", loaded_a)
+        except Exception:
+            old_anchors = {}
+
     prev_tickers_meta = old_meta.get("tickers", {}) if isinstance(old_meta, dict) else {}
     tickers_meta: dict[str, dict[str, Any]] = {}
+    tickers_anchors: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
             pool.submit(
@@ -599,18 +833,22 @@ def main() -> int:
                 t,
                 finnhub_key=fh_key,
                 finnhub_profile=finnhub_profiles.get(t),
+                fx_rates=fx_rates,
                 prev_meta=prev_tickers_meta,
+                prev_anchors=old_anchors,
             ): t
             for t in ALL_TICKERS
         }
         for fut in as_completed(futures):
             t = futures[fut]
             try:
-                sym, info = fut.result()
+                sym, info, anchors = fut.result()
                 tickers_meta[sym] = info
+                tickers_anchors[sym] = anchors
             except Exception as exc:
                 print(f"WARN meta {t}: {exc}")
                 tickers_meta[t] = prev_tickers_meta.get(t, {"long_name": NAME_MAP.get(t, t)})
+                tickers_anchors[t] = old_anchors.get(t, {"pe_ttm": [], "pe_fwd": [], "ps_ttm": [], "earnings_dates": []})
 
     # Record per-ticker latest regular close & date in metadata for fast audit.
     latest_dates = []
@@ -642,6 +880,46 @@ def main() -> int:
     _save_frame(final_bench, BENCHMARKS_PATH)
     snap_count = _upsert_universe_snapshots(final_adj, final_reg, tickers_meta)
 
+    # Persist multi-year quarterly valuation anchors + earnings release dates
+    anchors_payload = {
+        "updated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "stocks_as_of": stocks_as_of,
+        "tickers": dict(sorted(tickers_anchors.items())),
+    }
+    with gzip.open(VALUATION_ANCHORS_PATH, "wt", encoding="utf-8") as fh:
+        json.dump(anchors_payload, fh, ensure_ascii=False, separators=(",", ":"))
+
+    # Persist idempotent daily valuation multiples per ticker (builds true daily Forward P/E & P/S history)
+    if stocks_as_of:
+        daily_rows = []
+        for t in sorted(ALL_TICKERS):
+            rec = tickers_meta.get(t, {})
+            daily_rows.append(
+                {
+                    "as_of": stocks_as_of,
+                    "ticker": t,
+                    "trailing_pe": rec.get("trailing_pe"),
+                    "forward_pe": rec.get("forward_pe"),
+                    "trailing_ps": rec.get("trailing_ps"),
+                    "forward_ps": rec.get("forward_ps"),
+                }
+            )
+        fresh_val = pd.DataFrame(daily_rows)
+        if VALUATION_DAILY_PATH.exists():
+            try:
+                old_val = pd.read_csv(VALUATION_DAILY_PATH)
+            except Exception:
+                old_val = pd.DataFrame()
+        else:
+            old_val = pd.DataFrame()
+        combined_val = pd.concat([old_val, fresh_val], ignore_index=True)
+        combined_val = (
+            combined_val.drop_duplicates(subset=["as_of", "ticker"], keep="last")
+            .sort_values(["as_of", "ticker"])
+            .reset_index(drop=True)
+        )
+        combined_val.to_csv(VALUATION_DAILY_PATH, index=False)
+
     meta_payload = {
         "stocks_as_of": stocks_as_of,
         "benchmarks_as_of": bench_as_of,
@@ -660,6 +938,13 @@ def main() -> int:
                 "benchmarks_as_of": bench_as_of,
                 "price_source": price_source,
                 "tickers_covered": meta_payload["tickers_count"],
+                "trailing_pe_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_pe")),
+                "forward_pe_covered": sum(1 for v in tickers_meta.values() if v.get("forward_pe")),
+                "trailing_ps_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_ps")),
+                "forward_ps_covered": sum(1 for v in tickers_meta.values() if v.get("forward_ps")),
+                "pe_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("pe_ttm")),
+                "ps_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("ps_ttm")),
+                "earnings_dates_covered": sum(1 for v in tickers_anchors.values() if v.get("earnings_dates")),
                 "snapshot_dates_count": snap_count,
             },
             ensure_ascii=False,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -34,6 +35,8 @@ EOD_STOCKS_REG_PATH = DATA_DIR / "ai_stocks_eod_regular.csv.gz"
 EOD_STOCKS_VOL_PATH = DATA_DIR / "ai_stocks_eod_volume.csv.gz"
 EOD_BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
 EOD_META_PATH = DATA_DIR / "ai_universe_meta.json"
+EOD_VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
+EOD_VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
 
 ALPACA_DATA_BASE = "https://data.alpaca.markets/v2"
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -148,19 +151,42 @@ def _read_eod_csv(path: Path) -> pd.DataFrame:
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_eod_store() -> dict:
-    """Load persisted daily EOD price/volume/metadata store written by GitHub Actions."""
+    """Load persisted daily EOD price/volume/valuation/metadata store written by GitHub Actions."""
     meta = {}
     if EOD_META_PATH.exists():
         try:
             meta = json.loads(EOD_META_PATH.read_text(encoding="utf-8"))
         except Exception:
             meta = {}
+
+    val_anchors = {}
+    if EOD_VALUATION_ANCHORS_PATH.exists():
+        try:
+            with gzip.open(EOD_VALUATION_ANCHORS_PATH, "rt", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    val_anchors = loaded.get("tickers", loaded)
+        except Exception:
+            val_anchors = {}
+
+    val_daily = pd.DataFrame()
+    if EOD_VALUATION_DAILY_PATH.exists():
+        try:
+            val_daily = pd.read_csv(EOD_VALUATION_DAILY_PATH)
+            if "as_of" in val_daily.columns:
+                val_daily["as_of"] = pd.to_datetime(val_daily["as_of"], errors="coerce").dt.tz_localize(None)
+                val_daily = val_daily.dropna(subset=["as_of"])
+        except Exception:
+            val_daily = pd.DataFrame()
+
     return {
         "stocks_adj": _read_eod_csv(EOD_STOCKS_ADJ_PATH),
         "stocks_reg": _read_eod_csv(EOD_STOCKS_REG_PATH),
         "stocks_vol": _read_eod_csv(EOD_STOCKS_VOL_PATH),
         "benchmarks": _read_eod_csv(EOD_BENCHMARKS_PATH),
         "meta": meta if isinstance(meta, dict) else {},
+        "val_anchors": val_anchors if isinstance(val_anchors, dict) else {},
+        "val_daily": val_daily,
     }
 
 
@@ -610,26 +636,70 @@ def market_caps(tickers: tuple[str, ...]) -> dict[str, float]:
 
 
 def _fetch_single_fundamental(ticker: str) -> tuple[str, dict | None]:
-    for attempt in range(2):
+    tpe = fpe = tps = fps = None
+    name = None
+
+    api_key = _finnhub_key()
+    if api_key and _is_us_equity_symbol(ticker):
         try:
-            info = yf.Ticker(ticker).info or {}
-            fpe = info.get("forwardPE")
-            name = info.get("longName") or info.get("shortName")
-            if fpe is not None or name:
-                return ticker, {
-                    "forwardPE": fpe,
-                    "longName": name or NAME_MAP.get(ticker, ticker),
-                }
+            r = requests.get(
+                f"{FINNHUB_BASE}/stock/metric",
+                params={"symbol": ticker, "metric": "all", "token": api_key},
+                timeout=10,
+            )
+            if r.ok:
+                metric = (r.json() or {}).get("metric") or {}
+                for raw, target in (
+                    (metric.get("peTTM") or metric.get("peBasicExclExtraTTM"), "tpe"),
+                    (metric.get("forwardPE"), "fpe"),
+                    (metric.get("psTTM") or metric.get("psAnnual"), "tps"),
+                ):
+                    try:
+                        val = float(raw) if raw is not None else None
+                        if val is not None and np.isfinite(val) and 0 < val < 2000:
+                            if target == "tpe":
+                                tpe = val
+                            elif target == "fpe":
+                                fpe = val
+                            elif target == "tps" and val < 500:
+                                tps = val
+                    except Exception:
+                        pass
         except Exception:
             pass
-        if attempt == 0:
-            time.sleep(0.35)
+
+    if any(x is None for x in (tpe, fpe, tps)) or not name:
+        for attempt in range(2):
+            try:
+                obj = yf.Ticker(ticker)
+                info = obj.info or {}
+                if tpe is None and info.get("trailingPE") is not None:
+                    tpe = float(info["trailingPE"])
+                if fpe is None and info.get("forwardPE") is not None:
+                    fpe = float(info["forwardPE"])
+                if tps is None and info.get("priceToSalesTrailing12Months") is not None:
+                    tps = float(info["priceToSalesTrailing12Months"])
+                name = info.get("longName") or info.get("shortName")
+                break
+            except Exception:
+                pass
+            if attempt == 0:
+                time.sleep(0.35)
+
+    if any(x is not None for x in (tpe, fpe, tps, fps)) or name:
+        return ticker, {
+            "trailingPE": tpe,
+            "forwardPE": fpe,
+            "trailingPS": tps,
+            "forwardPS": fps,
+            "longName": name or NAME_MAP.get(ticker, ticker),
+        }
     return ticker, None
 
 
 @st.cache_data(ttl=60 * 60 * 4, show_spinner=False)
 def fundamentals_for(tickers: tuple[str, ...]) -> dict[str, dict]:
-    """Forward P/E and company names: offline EOD metadata first, Yahoo fallback for gaps."""
+    """P/E (TTM & Forward), P/S (TTM & Forward) and names: offline EOD metadata first, live fallback for gaps."""
     out: dict[str, dict] = {}
     if not tickers:
         return out
@@ -638,12 +708,19 @@ def fundamentals_for(tickers: tuple[str, ...]) -> dict[str, dict]:
     missing: list[str] = []
     for t in tickers:
         rec = store_meta.get(t) or {}
+        tpe = rec.get("trailing_pe")
         fpe = rec.get("forward_pe")
+        tps = rec.get("trailing_ps")
+        fps = rec.get("forward_ps")
         name = rec.get("long_name") or NAME_MAP.get(t, t)
-        if fpe is not None:
-            out[t] = {"forwardPE": fpe, "longName": name}
-        else:
-            out[t] = {"forwardPE": None, "longName": name}
+        out[t] = {
+            "trailingPE": tpe,
+            "forwardPE": fpe,
+            "trailingPS": tps,
+            "forwardPS": fps,
+            "longName": name,
+        }
+        if tpe is None and fpe is None and tps is None:
             missing.append(t)
 
     if not missing:
@@ -655,7 +732,11 @@ def fundamentals_for(tickers: tuple[str, ...]) -> dict[str, dict]:
             try:
                 ticker, item = fut.result()
                 if item is not None:
-                    out[ticker] = item
+                    merged = dict(out.get(ticker, {}))
+                    for k, v in item.items():
+                        if v is not None:
+                            merged[k] = v
+                    out[ticker] = merged
             except Exception:
                 continue
     return out
@@ -1332,84 +1413,151 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
     return out[columns]
 
 
-@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
+@st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
 def valuation_history(ticker: str) -> pd.DataFrame:
-    """Reconstruct daily Forward P/E and Price/Sales series.
+    """Reconstruct multi-year daily Trailing/Forward P/E and Trailing/Forward P/S series.
 
-    Yahoo exposes valuation *snapshots* (normally monthly), not a genuine
-    daily historical consensus series.  To make the chart respond every trading
-    day to the stock price, each snapshot is converted into an implied
-    denominator:
-
-      implied forward EPS = stock price / Forward P/E
-      implied sales/share  = stock price / Price/Sales
-
-    The latest known denominator is then held constant until the next Yahoo
-    valuation snapshot, while the daily close moves.  This produces a daily
-    price-driven valuation series without pretending that Yahoo supplies daily
-    analyst-estimate revisions.
+    Data hierarchy (free & stable):
+      1. Offline multi-year anchors (`data/ai_valuation_anchors.json.gz`, harvested
+         daily via Finnhub `/stock/metric` quarterly series + Yahoo valuation measures).
+      2. Runtime Finnhub `/stock/metric` and Yahoo `get_valuation_measures` (monthly/quarterly)
+         fallback when offline anchors are absent.
+      3. Price-driven daily reconstruction between periodic anchors (holding implied
+         per-share earnings/sales constant between snapshots), overlaid with exact daily
+         persisted readings from `data/ai_valuation_daily_snapshots.csv` and latest
+         current multiples from `data/ai_universe_meta.json`.
     """
-    empty = pd.DataFrame(columns=["Forward P/E", "Price/Sales"])
+    cols = ["Trailing P/E", "Forward P/E", "Trailing P/S", "Forward P/S"]
+    empty = pd.DataFrame(columns=cols)
 
-    try:
-        obj = yf.Ticker(ticker)
-        table = obj.get_valuation_measures(freq="monthly", periods=None)
-    except Exception:
-        return empty
+    store = load_eod_store()
+    anchors_rec = (store.get("val_anchors") or {}).get(ticker) or {}
+    meta_rec = ((store.get("meta") or {}).get("tickers") or {}).get(ticker) or {}
+    val_daily = store.get("val_daily")
 
-    if table is None or table.empty:
-        return empty
+    # Gather anchor dictionaries {Timestamp -> float}
+    anchors_map: dict[str, dict[pd.Timestamp, float]] = {
+        "Trailing P/E": {},
+        "Forward P/E": {},
+        "Trailing P/S": {},
+        "Forward P/S": {},
+    }
 
-    wanted = [x for x in ["Forward P/E", "Price/Sales"] if x in table.index]
-    if not wanted:
-        return empty
+    def _ingest_pairs(target: str, pairs, *, cap: float) -> None:
+        for item in pairs or []:
+            if not isinstance(item, (list, tuple)) or len(item) < 2:
+                continue
+            dt = pd.to_datetime(item[0], errors="coerce")
+            try:
+                val = float(item[1])
+            except Exception:
+                val = np.nan
+            if pd.notna(dt) and np.isfinite(val) and 0 < val <= cap:
+                anchors_map[target][pd.Timestamp(dt).tz_localize(None).normalize()] = val
 
-    anchor_rows: list[dict] = []
-    today = pd.Timestamp.today().normalize()
-    for col in table.columns:
-        if str(col).lower() == "current":
-            dt = today
-        else:
-            dt = pd.to_datetime(str(col), errors="coerce")
-            if pd.isna(dt):
+    _ingest_pairs("Trailing P/E", anchors_rec.get("pe_ttm"), cap=500.0)
+    _ingest_pairs("Forward P/E", anchors_rec.get("pe_fwd"), cap=500.0)
+    _ingest_pairs("Trailing P/S", anchors_rec.get("ps_ttm"), cap=200.0)
+
+    # Runtime Finnhub fallback if offline quarterly anchors aren't present yet
+    if (not anchors_map["Trailing P/E"] or not anchors_map["Trailing P/S"]) and finnhub_enabled() and _is_us_equity_symbol(ticker):
+        try:
+            r = requests.get(
+                f"{FINNHUB_BASE}/stock/metric",
+                params={"symbol": ticker, "metric": "all", "token": _finnhub_key()},
+                timeout=10,
+            )
+            if r.ok:
+                payload = r.json() or {}
+                sroot = payload.get("series") or {}
+                for freq_k in ("quarterly", "annual"):
+                    bucket = sroot.get(freq_k) or {}
+                    for src_k, dst_k, cap_v in (("pe", "Trailing P/E", 500.0), ("ps", "Trailing P/S", 200.0)):
+                        if not anchors_map[dst_k]:
+                            for row in bucket.get(src_k) or []:
+                                dt = pd.to_datetime(row.get("period"), errors="coerce")
+                                try:
+                                    val = float(row.get("v"))
+                                except Exception:
+                                    val = np.nan
+                                if pd.notna(dt) and np.isfinite(val) and 0 < val <= cap_v:
+                                    anchors_map[dst_k][pd.Timestamp(dt).tz_localize(None).normalize()] = val
+        except Exception:
+            pass
+
+    # Runtime Yahoo valuation measures fallback (for Forward P/E or missing TTM anchors)
+    if not anchors_map["Forward P/E"] or not anchors_map["Trailing P/E"] or not anchors_map["Trailing P/S"]:
+        for freq_opt in ("monthly", "quarterly"):
+            try:
+                table = yf.Ticker(ticker).get_valuation_measures(freq=freq_opt, periods=None)
+                if isinstance(table, pd.DataFrame) and not table.empty:
+                    today = pd.Timestamp.today().normalize()
+                    for col in table.columns:
+                        dt = today if str(col).lower() == "current" else pd.to_datetime(str(col), errors="coerce")
+                        if pd.isna(dt):
+                            continue
+                        norm_dt = pd.Timestamp(dt).tz_localize(None).normalize()
+                        for y_lbl, dst_k, cap_v in (
+                            ("Trailing P/E", "Trailing P/E", 500.0),
+                            ("Forward P/E", "Forward P/E", 500.0),
+                            ("Price/Sales", "Trailing P/S", 200.0),
+                        ):
+                            if y_lbl in table.index and norm_dt not in anchors_map[dst_k]:
+                                try:
+                                    v = float(table.loc[y_lbl, col])
+                                    if np.isfinite(v) and 0 < v <= cap_v:
+                                        anchors_map[dst_k][norm_dt] = v
+                                except Exception:
+                                    pass
+                    break
+            except Exception:
                 continue
 
-        row = {"Date": pd.Timestamp(dt).tz_localize(None)}
-        for measure in ["Forward P/E", "Price/Sales"]:
-            value = table.loc[measure, col] if measure in table.index else np.nan
-            try:
-                value = float(value)
-                row[measure] = value if np.isfinite(value) and value > 0 else np.nan
-            except Exception:
-                row[measure] = np.nan
-        anchor_rows.append(row)
-
-    if not anchor_rows:
-        return empty
-
-    anchors = pd.DataFrame(anchor_rows).set_index("Date").sort_index()
-    anchors = anchors[~anchors.index.duplicated(keep="last")]
-
+    # Load daily close series (prefer stock_ohlcv, fall back to offline EOD closes)
+    close = pd.Series(dtype=float)
     ohlcv = stock_ohlcv(ticker)
-    if ohlcv.empty or "Close" not in ohlcv.columns:
-        return anchors[[c for c in ["Forward P/E", "Price/Sales"] if c in anchors.columns]]
+    if ohlcv is not None and not ohlcv.empty and "Close" in ohlcv.columns:
+        close = pd.to_numeric(ohlcv["Close"], errors="coerce").dropna().sort_index()
+    if close.empty:
+        reg_df = store.get("stocks_reg")
+        if reg_df is not None and not reg_df.empty and ticker in reg_df.columns:
+            close = pd.to_numeric(reg_df[ticker], errors="coerce").dropna().sort_index()
 
-    close = pd.to_numeric(ohlcv["Close"], errors="coerce").dropna().sort_index()
     if close.empty:
         return empty
 
-    result = pd.DataFrame(index=close.index, columns=["Forward P/E", "Price/Sales"], dtype=float)
+    close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
+    close = close[~close.index.duplicated(keep="last")].sort_index()
+    latest_trade_dt = close.index[-1]
 
-    for measure in ["Forward P/E", "Price/Sales"]:
-        if measure not in anchors.columns:
-            continue
-        vals = anchors[measure].dropna()
-        if vals.empty:
-            continue
+    # Seed latest current snapshot from ai_universe_meta.json as newest anchor
+    for meta_k, dst_k, cap_v in (
+        ("trailing_pe", "Trailing P/E", 500.0),
+        ("forward_pe", "Forward P/E", 500.0),
+        ("trailing_ps", "Trailing P/S", 200.0),
+        ("forward_ps", "Forward P/S", 200.0),
+    ):
+        raw_v = meta_rec.get(meta_k)
+        try:
+            v = float(raw_v) if raw_v is not None else np.nan
+            if np.isfinite(v) and 0 < v <= cap_v:
+                anchors_map[dst_k][latest_trade_dt] = v
+        except Exception:
+            pass
 
+    result = pd.DataFrame(index=close.index, columns=cols, dtype=float)
+
+    for measure, cap_v in (
+        ("Trailing P/E", 500.0),
+        ("Forward P/E", 500.0),
+        ("Trailing P/S", 200.0),
+    ):
+        pts = anchors_map[measure]
+        if not pts:
+            continue
         denominator_events = pd.Series(index=close.index, dtype=float)
-        for dt, multiple in vals.items():
-            eligible = close.loc[close.index <= pd.Timestamp(dt)]
+        for dt, multiple in sorted(pts.items()):
+            eligible = close.loc[close.index <= dt]
             if eligible.empty or not np.isfinite(multiple) or multiple <= 0:
                 continue
             trade_dt = eligible.index[-1]
@@ -1418,8 +1566,38 @@ def valuation_history(ticker: str) -> pd.DataFrame:
                 denominator_events.loc[trade_dt] = px / float(multiple)
 
         denominator = denominator_events.ffill()
-        daily_multiple = close / denominator
-        result[measure] = daily_multiple.where((daily_multiple > 0) & np.isfinite(daily_multiple))
+        daily_mult = close / denominator
+        result[measure] = daily_mult.where((daily_mult > 0) & (daily_mult <= cap_v) & np.isfinite(daily_mult))
+
+    # Overlay true daily persisted snapshots (especially important for Forward P/E & Forward P/S)
+    if isinstance(val_daily, pd.DataFrame) and not val_daily.empty and "ticker" in val_daily.columns:
+        sub = val_daily[val_daily["ticker"] == ticker].copy()
+        if not sub.empty:
+            for _, row in sub.iterrows():
+                dt = pd.Timestamp(row["as_of"]).normalize()
+                if dt not in result.index:
+                    # Snap to nearest prior trading day
+                    elig = result.index[result.index <= dt]
+                    if len(elig) == 0:
+                        continue
+                    dt = elig[-1]
+                for src_c, dst_c, cap_v in (
+                    ("trailing_pe", "Trailing P/E", 500.0),
+                    ("forward_pe", "Forward P/E", 500.0),
+                    ("trailing_ps", "Trailing P/S", 200.0),
+                    ("forward_ps", "Forward P/S", 200.0),
+                ):
+                    if src_c in row and pd.notna(row[src_c]):
+                        try:
+                            v = float(row[src_c])
+                            if np.isfinite(v) and 0 < v <= cap_v:
+                                result.loc[dt, dst_c] = v
+                        except Exception:
+                            pass
+
+    # Ensure latest Forward P/S snapshot is present on latest trading day even on day 1
+    if latest_trade_dt in anchors_map["Forward P/S"]:
+        result.loc[latest_trade_dt, "Forward P/S"] = anchors_map["Forward P/S"][latest_trade_dt]
 
     result = result.dropna(how="all")
     return result
@@ -1437,53 +1615,69 @@ def _earnings_dates(ticker: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
 def eps_history(ticker: str) -> pd.DataFrame:
-    """Historical reported quarterly EPS and a rolling four-quarter TTM EPS.
+    """Historical reported quarterly EPS and rolling 4-quarter TTM EPS.
 
-    Yahoo's earnings history provides the broadest free historical series for
-    this dashboard. TTM EPS is the rolling sum of the latest four reported
-    quarterly EPS observations. Missing history is left missing rather than
-    backfilled from another security.
+    Combines live Yahoo earnings history with offline persisted earnings dates
+    from `data/ai_valuation_anchors.json.gz` so EPS and earnings-release markers
+    stay available even if Yahoo rate-limits Streamlit Cloud.
     """
+    raw_pairs: dict[pd.Timestamp, float | None] = {}
+
+    # 1. Seed from offline persisted earnings release dates
+    anchors_rec = (load_eod_store().get("val_anchors") or {}).get(ticker) or {}
+    for item in anchors_rec.get("earnings_dates") or []:
+        if isinstance(item, (list, tuple)) and len(item) >= 1 and item[0]:
+            dt = pd.to_datetime(item[0], errors="coerce")
+            if pd.notna(dt):
+                val = None
+                if len(item) >= 2 and item[1] is not None:
+                    try:
+                        v = float(item[1])
+                        val = v if np.isfinite(v) else None
+                    except Exception:
+                        val = None
+                raw_pairs[pd.Timestamp(dt).tz_localize(None).normalize()] = val
+
+    # 2. Enrich / overwrite with live Yahoo earnings history when available
     earnings = _earnings_dates(ticker)
-    if earnings is None or earnings.empty:
+    if earnings is not None and not earnings.empty:
+        df = earnings.copy()
+        df.index = pd.to_datetime(df.index)
+        try:
+            df.index = df.index.tz_localize(None)
+        except TypeError:
+            df.index = df.index.tz_convert(None)
+
+        reported_col = next((c for c in ["Reported EPS", "reportedEPS", "epsActual"] if c in df.columns), None)
+        if reported_col is not None:
+            eps_live = pd.to_numeric(df[reported_col], errors="coerce").dropna().sort_index()
+            for dt, val in eps_live.items():
+                raw_pairs[pd.Timestamp(dt).normalize()] = float(val)
+
+    if not raw_pairs:
         return pd.DataFrame(columns=["Quarterly EPS", "TTM EPS"])
 
-    df = earnings.copy()
-    df.index = pd.to_datetime(df.index)
-    try:
-        df.index = df.index.tz_localize(None)
-    except TypeError:
-        df.index = df.index.tz_convert(None)
-
-    reported_col = None
-    for candidate in ["Reported EPS", "reportedEPS", "epsActual"]:
-        if candidate in df.columns:
-            reported_col = candidate
-            break
-
-    if reported_col is None:
-        return pd.DataFrame(columns=["Quarterly EPS", "TTM EPS"])
-
-    eps = pd.to_numeric(df[reported_col], errors="coerce").dropna().sort_index()
-    if eps.empty:
-        return pd.DataFrame(columns=["Quarterly EPS", "TTM EPS"])
-
-    # Deduplicate exact and near-duplicate announcement timestamps for the same
-    # fiscal quarter (Yahoo occasionally lists two entries 1-2 days apart).
-    eps = eps[~eps.index.duplicated(keep="last")]
+    # Deduplicate near-duplicate announcement timestamps within 35 days.
     dedup_dates: list[pd.Timestamp] = []
     dedup_vals: list[float] = []
-    for dt, val in eps.items():
+    for dt in sorted(raw_pairs.keys()):
+        val = raw_pairs[dt]
+        val_f = float(val) if val is not None else np.nan
         if dedup_dates and (dt - dedup_dates[-1]).days < 35:
-            dedup_dates[-1] = dt
-            dedup_vals[-1] = float(val)
+            if np.isfinite(val_f) or not np.isfinite(dedup_vals[-1]):
+                dedup_dates[-1] = dt
+                dedup_vals[-1] = val_f
         else:
             dedup_dates.append(dt)
-            dedup_vals.append(float(val))
-    eps = pd.Series(dedup_vals, index=pd.DatetimeIndex(dedup_dates), name="Quarterly EPS")
+            dedup_vals.append(val_f)
 
-    out = pd.DataFrame({"Quarterly EPS": eps})
-    out["TTM EPS"] = out["Quarterly EPS"].rolling(4, min_periods=4).sum()
+    out = pd.DataFrame({"Quarterly EPS": dedup_vals}, index=pd.DatetimeIndex(dedup_dates))
+    valid_eps = out["Quarterly EPS"].dropna()
+    if len(valid_eps) >= 4:
+        ttm = valid_eps.rolling(4, min_periods=4).sum()
+        out["TTM EPS"] = ttm.reindex(out.index)
+    else:
+        out["TTM EPS"] = np.nan
     return out
 
 

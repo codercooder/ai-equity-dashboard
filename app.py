@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from config import ALL_TICKERS, SECTORS, NAME_MAP
 from event_engine import get_market_events, auto_event_metadata
 from sector_fundamentals_view import render_sector_fundamentals
+from stock_technicals_view import render_synchronized_stock_technicals
 from data_layer import (
     INDEX_BASE_DATE,
     INDEX_BASE_VALUE,
@@ -1599,64 +1600,19 @@ if active_page == "Dashboard":
     else:
         ohlcv_last_dt = pd.Timestamp(ohlcv.index.max()).strftime("%Y-%m-%d")
         st.caption(f"{level3_ticker} 日线 K 线数据截至：**{ohlcv_last_dt}**（若需立即拉取最新财报/估值，可点上方「刷新当前个股数据」）。")
-        # Technical indicators are calculated before clipping so the first visible
-        # point can still have 10/30/120-day averages and MACD context.
-        tech = ohlcv.copy()
-        tech["MA10"] = tech["Close"].rolling(10, min_periods=10).mean()
-        tech["MA30"] = tech["Close"].rolling(30, min_periods=30).mean()
-        tech["MA120"] = tech["Close"].rolling(120, min_periods=120).mean()
-
-        ema12 = tech["Close"].ewm(span=12, adjust=False).mean()
-        ema26 = tech["Close"].ewm(span=26, adjust=False).mean()
-        tech["MACD"] = ema12 - ema26
-        tech["Signal"] = tech["MACD"].ewm(span=9, adjust=False).mean()
-        tech["Histogram"] = tech["MACD"] - tech["Signal"]
-
-        visible = clip_to_range(tech, selected_range)
-
-        # 1. Candlestick + moving averages
-        level3_heading(1, f"{level3_ticker} 股价")
-        price_fig = go.Figure()
-        price_fig.add_trace(
-            go.Candlestick(
-                x=visible.index,
-                open=visible["Open"],
-                high=visible["High"],
-                low=visible["Low"],
-                close=visible["Close"],
-                name="Price",
-            )
+        render_synchronized_stock_technicals(
+            ticker=level3_ticker,
+            company_name=stock_to_name.get(level3_ticker, level3_ticker),
+            ohlcv=ohlcv,
+            selected_range=selected_range,
+            clip_fn=clip_to_range,
+            market_events=market_events,
+            eps_df=eps_df,
         )
-        price_fig.add_trace(go.Scatter(x=visible.index, y=visible["MA10"], mode="lines", name="MA10", line=dict(color="#2563eb", width=1.5)))
-        price_fig.add_trace(go.Scatter(x=visible.index, y=visible["MA30"], mode="lines", name="MA30", line=dict(color="#f59e0b", width=1.5)))
-        price_fig.add_trace(go.Scatter(x=visible.index, y=visible["MA120"], mode="lines", name="MA120", line=dict(color="#7c3aed", width=1.5)))
-        style_level3_chart(price_fig, height=470, yaxis_title="Price", showlegend=True)
-        price_fig.update_layout(xaxis_rangeslider_visible=False)
-        st.plotly_chart(price_fig, use_container_width=True, config={"displaylogo": False})
         level3_divider()
 
-        # 2. Volume
-        level3_heading(2, f"{level3_ticker} 成交量")
-        volume_fig = go.Figure(
-            data=[go.Bar(x=visible.index, y=visible["Volume"], name="Volume")]
-        )
-        style_level3_chart(volume_fig, height=260, yaxis_title="Volume", showlegend=False)
-        st.plotly_chart(volume_fig, use_container_width=True, config={"displaylogo": False})
-        level3_divider()
-
-        # 3. MACD (12, 26, 9)
-        level3_heading(3, f"{level3_ticker} MACD (12, 26, 9)")
-        macd_fig = go.Figure()
-        macd_fig.add_trace(go.Bar(x=visible.index, y=visible["Histogram"], name="Histogram"))
-        macd_fig.add_trace(go.Scatter(x=visible.index, y=visible["MACD"], mode="lines", name="MACD"))
-        macd_fig.add_trace(go.Scatter(x=visible.index, y=visible["Signal"], mode="lines", name="Signal"))
-        macd_fig.add_hline(y=0, line_width=1, line_dash="dot")
-        style_level3_chart(macd_fig, height=300, yaxis_title="MACD", showlegend=True)
-        st.plotly_chart(macd_fig, use_container_width=True, config={"displaylogo": False})
-        level3_divider()
-
-    # 4. Relative performance: stock, S&P 500, Nasdaq 100 and its AI sector in one chart.
-    level3_heading(4, f"{level3_ticker} 相对表现")
+    # 2. Relative performance: stock, S&P 500, Nasdaq 100 and its AI sector in one chart.
+    level3_heading(2, f"{level3_ticker} 相对表现")
     stock_rel = prices[level3_ticker].dropna().rename(level3_ticker) if level3_ticker in prices.columns else pd.Series(dtype=float)
     spx_rel = benchmark_prices["^GSPC"].dropna().rename("S&P 500") if "^GSPC" in benchmark_prices.columns else pd.Series(dtype=float)
     ndx_rel = benchmark_prices["^NDX"].dropna().rename("Nasdaq 100") if "^NDX" in benchmark_prices.columns else pd.Series(dtype=float)
@@ -1693,7 +1649,7 @@ if active_page == "Dashboard":
     # the latest implied forward-EPS / sales-per-share denominator between snapshots.
     visible_val = clip_to_range(valuations, selected_range) if not valuations.empty else valuations
 
-    level3_heading(5, f"{level3_ticker} Forward P/E")
+    level3_heading(3, f"{level3_ticker} Forward P/E")
     if visible_val is not None and not visible_val.empty and "Forward P/E" in visible_val.columns and visible_val["Forward P/E"].notna().any():
         pe_data = visible_val["Forward P/E"].dropna()
         pe_fig = go.Figure(go.Scatter(x=pe_data.index, y=pe_data.values, mode="lines", name="Forward P/E"))
@@ -1703,7 +1659,7 @@ if active_page == "Dashboard":
         st.caption(f"{level3_ticker}：所选时间范围内暂无可用的 Forward P/E 历史数据。")
     level3_divider()
 
-    level3_heading(6, f"{level3_ticker} Price / Sales")
+    level3_heading(4, f"{level3_ticker} Price / Sales")
     if visible_val is not None and not visible_val.empty and "Price/Sales" in visible_val.columns and visible_val["Price/Sales"].notna().any():
         ps_data = visible_val["Price/Sales"].dropna()
         ps_fig = go.Figure(go.Scatter(x=ps_data.index, y=ps_data.values, mode="lines", name="Price/Sales"))
@@ -1716,7 +1672,7 @@ if active_page == "Dashboard":
     # 6. EPS. Use reported quarterly EPS; TTM EPS is the rolling sum of four
     # reported quarters, which is a useful common earnings-per-share trend measure.
     visible_eps = clip_to_range(eps_df, selected_range) if not eps_df.empty else eps_df
-    level3_heading(7, f"{level3_ticker} EPS — Reported Quarterly / TTM")
+    level3_heading(5, f"{level3_ticker} EPS — Reported Quarterly / TTM")
     if visible_eps is not None and not visible_eps.empty and visible_eps["Quarterly EPS"].notna().any():
         eps_fig = go.Figure()
         quarterly_text = [f"{v:.2f}" if pd.notna(v) else "" for v in visible_eps["Quarterly EPS"]]
@@ -1752,7 +1708,7 @@ if active_page == "Dashboard":
         st.caption(f"{level3_ticker}：所选时间范围内暂无可用的 EPS 历史数据。")
 
     level3_divider()
-    level3_heading(8, f"{level3_ticker} EPS Consensus Revision")
+    level3_heading(6, f"{level3_ticker} EPS Consensus Revision")
     if eps_revision_df is not None and not eps_revision_df.empty and eps_revision_df.notna().any().any():
         rev_fig = go.Figure()
         for col in ["FY1 EPS", "FY2 EPS"]:
@@ -1775,7 +1731,7 @@ if active_page == "Dashboard":
         st.caption(f"{level3_ticker}：暂未获取到可用的分析师 EPS revision 数据。")
 
     level3_divider()
-    level3_heading(9, f"{level3_ticker} 近期活动 / 下一阶段重要事件")
+    level3_heading(7, f"{level3_ticker} 近期活动 / 下一阶段重要事件")
 
     recent_col, upcoming_col = st.columns(2, gap="large")
 
@@ -1835,7 +1791,7 @@ if active_page == "Dashboard":
             st.caption(f"最新财务观测截至：{financial_asof.iloc[-1].strftime('%Y-%m-%d')}")
 
         # 10. Cash generation and reinvestment: same-unit dollar metrics.
-        level3_heading(10, f"{level3_ticker} Cash Generation & Reinvestment")
+        level3_heading(8, f"{level3_ticker} Cash Generation & Reinvestment")
         cash_fig = go.Figure()
         cash_fig.add_trace(
             go.Bar(
@@ -1876,7 +1832,7 @@ if active_page == "Dashboard":
         level3_divider()
 
         # 11. Cash conversion: all three measures share the same percentage scale.
-        level3_heading(11, f"{level3_ticker} Cash Flow Conversion")
+        level3_heading(9, f"{level3_ticker} Cash Flow Conversion")
         conversion_fig = go.Figure()
         conversion_specs = [
             ("CFO Margin", "CFO Margin"),
@@ -1914,7 +1870,7 @@ if active_page == "Dashboard":
         # 12. Debt and leverage: dollar debt on its own panel; leverage ratios
         # use separate axes so Debt/Assets (%) is not visually conflated with
         # Net Debt/EBITDA (x).
-        level3_heading(12, f"{level3_ticker} Debt & Leverage")
+        level3_heading(10, f"{level3_ticker} Debt & Leverage")
         leverage_fig = make_subplots(
             rows=2,
             cols=1,

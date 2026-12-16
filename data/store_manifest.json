@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "updated_at_utc": "2026-12-16T03:35:44Z",
+  "stocks_as_of": "2026-12-15",
+  "benchmarks_as_of": "2026-12-16",
+  "tickers_count": 56,
+  "stats": {
+    "stocks_as_of": "2026-12-15",
+    "benchmarks_as_of": "2026-12-16",
+    "price_source": "alpaca+yahoo_fallback",
+    "tickers_covered": 56,
+    "trailing_pe_covered": 50,
+    "forward_pe_covered": 56,
+    "trailing_ps_covered": 56,
+    "forward_ps_covered": 56,
+    "pe_anchors_covered": 49,
+    "ps_anchors_covered": 56,
+    "earnings_dates_covered": 56,
+    "financials_covered": 56,
+    "revenue_yoy_covered": 56,
+    "fy1_eps_yoy_covered": 55,
+    "snapshot_dates_count": 2
+  },
+  "datasets": {
+    "ai_stocks_eod_close": {
+      "path": "data/ai_stocks_eod_close.csv.gz",
+      "format": "csv.gz",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "date"
+      ],
+      "sources": [
+        "alpaca_iex_adjusted",
+        "yahoo_fallback"
+      ],
+      "description": "Adjusted EOD closing prices for all 56 AI universe tickers.",
+      "exists": true,
+      "size_bytes": 234235
+    },
+    "ai_stocks_eod_regular": {
+      "path": "data/ai_stocks_eod_regular.csv.gz",
+      "format": "csv.gz",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "date"
+      ],
+      "sources": [
+        "alpaca_iex_raw",
+        "yahoo_fallback"
+      ],
+      "description": "Unadjusted regular EOD closing prices for all 56 AI universe tickers.",
+      "exists": true,
+      "size_bytes": 241693
+    },
+    "ai_stocks_eod_volume": {
+      "path": "data/ai_stocks_eod_volume.csv.gz",
+      "format": "csv.gz",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "date"
+      ],
+      "sources": [
+        "alpaca_iex",
+        "yahoo_fallback"
+      ],
+      "description": "Daily trading volume matrix (rolling 220 trading days).",
+      "exists": true,
+      "size_bytes": 38573
+    },
+    "market_benchmarks_eod": {
+      "path": "data/market_benchmarks_eod.csv.gz",
+      "format": "csv.gz",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "date"
+      ],
+      "sources": [
+        "yahoo"
+      ],
+      "description": "Macro & equity benchmarks (^DJI, ^GSPC, ^IXIC, ^NDX, IWD, IWF, ^NBI, BTC, Gold, Brent, Copper, DXY).",
+      "exists": true,
+      "size_bytes": 97663
+    },
+    "ai_universe_meta": {
+      "path": "data/ai_universe_meta.json",
+      "format": "json",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "ticker"
+      ],
+      "sources": [
+        "finnhub_profile2",
+        "finnhub_metric",
+        "yahoo_info",
+        "ai_financials_history"
+      ],
+      "description": "Per-ticker USD market cap, trailing/forward P/E & P/S, growth rates, margins, next earnings date, and EOD print.",
+      "exists": true,
+      "size_bytes": 39458
+    },
+    "ai_universe_snapshots": {
+      "path": "data/ai_universe_snapshots.csv",
+      "format": "csv",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "as_of"
+      ],
+      "sources": [
+        "derived_from_eod"
+      ],
+      "description": "Daily universe-level summary snapshots for historical audit & replay.",
+      "exists": true,
+      "size_bytes": 2075
+    },
+    "ai_valuation_anchors": {
+      "path": "data/ai_valuation_anchors.json.gz",
+      "format": "json.gz",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "ticker"
+      ],
+      "sources": [
+        "finnhub_metric_series",
+        "yahoo_valuation_measures",
+        "yahoo_earnings_dates",
+        "derived_financials_ps"
+      ],
+      "description": "Multi-year quarterly valuation anchors (pe_ttm, pe_fwd, ps_ttm) and historical earnings release dates.",
+      "exists": true,
+      "size_bytes": 29068
+    },
+    "ai_valuation_daily_snapshots": {
+      "path": "data/ai_valuation_daily_snapshots.csv",
+      "format": "csv",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "as_of",
+        "ticker"
+      ],
+      "sources": [
+        "ai_universe_meta"
+      ],
+      "description": "Daily idempotent archive of trailing & forward P/E and P/S per ticker.",
+      "exists": true,
+      "size_bytes": 2578
+    },
+    "ai_eps_revision_snapshots": {
+      "path": "data/ai_eps_revision_snapshots.csv",
+      "format": "csv",
+      "cadence": "daily_us_close",
+      "primary_key": [
+        "as_of",
+        "ticker"
+      ],
+      "sources": [
+        "yahoo_eps_trend",
+        "yahoo_earnings_estimate"
+      ],
+      "description": "Daily idempotent archive of FY0 actual and FY1/FY2 consensus EPS estimates.",
+      "exists": true,
+      "size_bytes": 10019
+    },
+    "ai_financials_history": {
+      "path": "data/ai_financials_history.json.gz",
+      "format": "json.gz",
+      "cadence": "weekly_rolling_7d",
+      "primary_key": [
+        "ticker"
+      ],
+      "sources": [
+        "yahoo_statements",
+        "yahoo_calendar"
+      ],
+      "description": "5-year annual & recent quarterly income/cashflow/balance-sheet metrics plus next earnings date/estimate.",
+      "exists": true,
+      "size_bytes": 29522
+    }
+  }
+}

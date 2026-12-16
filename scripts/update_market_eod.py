@@ -20,17 +20,23 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from config import ALL_TICKERS, NAME_MAP, SECTORS  # noqa: E402
-
-DATA_DIR = ROOT / "data"
-STOCKS_ADJ_PATH = DATA_DIR / "ai_stocks_eod_close.csv.gz"
-STOCKS_REG_PATH = DATA_DIR / "ai_stocks_eod_regular.csv.gz"
-STOCKS_VOL_PATH = DATA_DIR / "ai_stocks_eod_volume.csv.gz"
-BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
-META_PATH = DATA_DIR / "ai_universe_meta.json"
-SNAPSHOTS_PATH = DATA_DIR / "ai_universe_snapshots.csv"
-VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
-VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
-EPS_REVISION_PATH = DATA_DIR / "ai_eps_revision_snapshots.csv"
+from store_schema import (  # noqa: E402
+    DATA_DIR,
+    EOD_BENCHMARKS_PATH as BENCHMARKS_PATH,
+    EOD_EPS_REVISION_PATH as EPS_REVISION_PATH,
+    EOD_FINANCIALS_PATH as FINANCIALS_PATH,
+    EOD_META_PATH as META_PATH,
+    EOD_SNAPSHOTS_PATH as SNAPSHOTS_PATH,
+    EOD_STOCKS_ADJ_PATH as STOCKS_ADJ_PATH,
+    EOD_STOCKS_REG_PATH as STOCKS_REG_PATH,
+    EOD_STOCKS_VOL_PATH as STOCKS_VOL_PATH,
+    EOD_VALUATION_ANCHORS_PATH as VALUATION_ANCHORS_PATH,
+    EOD_VALUATION_DAILY_PATH as VALUATION_DAILY_PATH,
+    derive_ps_anchors_from_financials,
+    extract_financials_from_yfinance,
+    summarize_financial_kpis,
+    write_store_manifest,
+)
 
 HISTORY_START = "2020-06-01"
 BENCHMARK_TICKERS = [
@@ -431,6 +437,30 @@ def _extract_finnhub_series(metric_payload: dict[str, Any], key: str, *, max_val
     return out
 
 
+def _financials_need_refresh(prev_fin: dict[str, Any] | None, *, force: bool = False, max_age_days: int = 7) -> bool:
+    if force or not isinstance(prev_fin, dict):
+        return True
+    if not prev_fin.get("annual") and not prev_fin.get("quarterly"):
+        return True
+    ref = prev_fin.get("refreshed_at")
+    if not ref:
+        return True
+    try:
+        ref_d = datetime.strptime(str(ref)[:10], "%Y-%m-%d").date()
+        today_d = datetime.now(timezone.utc).date()
+        if (today_d - ref_d).days >= max_age_days:
+            return True
+        # Also refresh once a previously scheduled earnings date has passed
+        ned = prev_fin.get("next_earnings_date")
+        if ned:
+            ned_d = datetime.strptime(str(ned)[:10], "%Y-%m-%d").date()
+            if ned_d < today_d:
+                return True
+        return False
+    except Exception:
+        return True
+
+
 def fetch_ticker_fundamentals(
     ticker: str,
     *,
@@ -439,8 +469,10 @@ def fetch_ticker_fundamentals(
     fx_rates: dict[str, float],
     prev_meta: dict[str, Any],
     prev_anchors: dict[str, Any],
-) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """Fetch USD market cap, 4 valuation multiples, multi-year anchors, and earnings dates."""
+    prev_financials: dict[str, Any],
+    force_financials: bool = False,
+) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Fetch USD market cap, 4 valuation multiples, multi-year anchors, earnings dates, and rolling 5Y financials."""
     mcap = None
     trailing_pe = None
     fwd_pe = None
@@ -638,8 +670,22 @@ def fetch_ticker_fundamentals(
                         )
         except Exception:
             eps_rev_rows = []
+
+        # Weekly rolling refresh of 5-year annual + quarterly financial statements
+        prior_fin = prev_financials.get(ticker) if isinstance(prev_financials, dict) else None
+        fin_rec = prior_fin
+        if _financials_need_refresh(prior_fin, force=force_financials):
+            try:
+                fin_ccy = str(info.get("financialCurrency") or profile_ccy or "USD").strip().upper()
+                fin_fx = float(fx_rates.get(fin_ccy, 1.0)) if (fin_ccy != "USD" and fin_ccy in fx_rates) else 1.0
+                extracted = extract_financials_from_yfinance(obj, fx_to_usd=fin_fx)
+                if extracted and (extracted.get("annual") or extracted.get("quarterly")):
+                    fin_rec = extracted
+            except Exception:
+                pass
     except Exception:
         eps_rev_rows = []
+        fin_rec = prev_financials.get(ticker) if isinstance(prev_financials, dict) else None
 
     # Fallback to Finnhub /stock/earnings if Yahoo earnings dates were unavailable
     if not earnings_fresh and finnhub_key:
@@ -667,6 +713,27 @@ def fetch_ticker_fundamentals(
     final_tps = trailing_ps if trailing_ps is not None else prior.get("trailing_ps")
     final_fps = fwd_ps if fwd_ps is not None else prior.get("forward_ps")
 
+    # Compute consensus FY1 / FY2 EPS YoY from latest eps_rev_rows if available
+    fy1_eps_yoy = prior.get("fy1_eps_yoy")
+    fy2_eps_yoy = prior.get("fy2_eps_yoy")
+    if eps_rev_rows:
+        latest_rev = sorted(eps_rev_rows, key=lambda r: r.get("as_of") or "")[-1]
+        r_fy0 = _finite(latest_rev.get("fy0_eps"))
+        r_fy1 = _finite(latest_rev.get("fy1_eps"))
+        r_fy2 = _finite(latest_rev.get("fy2_eps"))
+        if r_fy0 is not None and r_fy0 > 0 and r_fy1 is not None:
+            fy1_eps_yoy = round((r_fy1 - r_fy0) / r_fy0, 4)
+        if r_fy1 is not None and r_fy1 > 0 and r_fy2 is not None:
+            fy2_eps_yoy = round((r_fy2 - r_fy1) / r_fy1, 4)
+
+    fin_kpis = summarize_financial_kpis(fin_rec)
+    rev_yoy = fin_kpis.get("revenue_yoy") if fin_kpis.get("revenue_yoy") is not None else prior.get("revenue_yoy")
+    gross_margin = fin_kpis.get("gross_margin") if fin_kpis.get("gross_margin") is not None else prior.get("gross_margin")
+    op_margin = fin_kpis.get("operating_margin") if fin_kpis.get("operating_margin") is not None else prior.get("operating_margin")
+    fcf_margin = fin_kpis.get("fcf_margin") if fin_kpis.get("fcf_margin") is not None else prior.get("fcf_margin")
+    next_earn_date = fin_kpis.get("next_earnings_date") or prior.get("next_earnings_date")
+    next_earn_est = fin_kpis.get("next_earnings_estimate") if fin_kpis.get("next_earnings_estimate") is not None else prior.get("next_earnings_estimate")
+
     meta_rec = {
         "market_cap": mcap if mcap is not None else prior_usd_mcap,
         "market_cap_currency": "USD",
@@ -675,6 +742,14 @@ def fetch_ticker_fundamentals(
         "forward_pe": round(float(final_fpe), 4) if _finite(final_fpe) is not None else None,
         "trailing_ps": round(float(final_tps), 4) if _finite(final_tps) is not None else None,
         "forward_ps": round(float(final_fps), 4) if _finite(final_fps) is not None else None,
+        "fy1_eps_yoy": round(float(fy1_eps_yoy), 4) if _finite(fy1_eps_yoy) is not None else None,
+        "fy2_eps_yoy": round(float(fy2_eps_yoy), 4) if _finite(fy2_eps_yoy) is not None else None,
+        "revenue_yoy": round(float(rev_yoy), 4) if _finite(rev_yoy) is not None else None,
+        "gross_margin": round(float(gross_margin), 4) if _finite(gross_margin) is not None else None,
+        "operating_margin": round(float(op_margin), 4) if _finite(op_margin) is not None else None,
+        "fcf_margin": round(float(fcf_margin), 4) if _finite(fcf_margin) is not None else None,
+        "next_earnings_date": next_earn_date,
+        "next_earnings_estimate": round(float(next_earn_est), 4) if _finite(next_earn_est) is not None else None,
         "long_name": name or prior.get("long_name") or NAME_MAP.get(ticker, ticker),
         "meta_source": "+".join(dict.fromkeys(source_parts)) or prior.get("meta_source") or "fallback",
     }
@@ -685,7 +760,7 @@ def fetch_ticker_fundamentals(
         "earnings_dates": _merge_earnings_dates(prior_a.get("earnings_dates"), earnings_fresh),
         "_eps_rev_rows": eps_rev_rows,
     }
-    return ticker, meta_rec, anchor_rec
+    return ticker, meta_rec, anchor_rec, fin_rec
 
 
 def _upsert_universe_snapshots(
@@ -853,9 +928,21 @@ def main() -> int:
         except Exception:
             old_anchors = {}
 
+    old_financials: dict[str, Any] = {}
+    if FINANCIALS_PATH.exists():
+        try:
+            with gzip.open(FINANCIALS_PATH, "rt", encoding="utf-8") as fh:
+                loaded_f = json.load(fh)
+                if isinstance(loaded_f, dict):
+                    old_financials = loaded_f.get("tickers", loaded_f)
+        except Exception:
+            old_financials = {}
+    force_financials = os.getenv("FORCE_FINANCIALS_REFRESH", "0").strip().lower() in {"1", "true", "yes"}
+
     prev_tickers_meta = old_meta.get("tickers", {}) if isinstance(old_meta, dict) else {}
     tickers_meta: dict[str, dict[str, Any]] = {}
     tickers_anchors: dict[str, dict[str, Any]] = {}
+    tickers_financials: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
             pool.submit(
@@ -866,19 +953,25 @@ def main() -> int:
                 fx_rates=fx_rates,
                 prev_meta=prev_tickers_meta,
                 prev_anchors=old_anchors,
+                prev_financials=old_financials,
+                force_financials=force_financials,
             ): t
             for t in ALL_TICKERS
         }
         for fut in as_completed(futures):
             t = futures[fut]
             try:
-                sym, info, anchors = fut.result()
+                sym, info, anchors, fin_rec = fut.result()
                 tickers_meta[sym] = info
                 tickers_anchors[sym] = anchors
+                if isinstance(fin_rec, dict) and (fin_rec.get("annual") or fin_rec.get("quarterly")):
+                    tickers_financials[sym] = fin_rec
             except Exception as exc:
                 print(f"WARN meta {t}: {exc}")
                 tickers_meta[t] = prev_tickers_meta.get(t, {"long_name": NAME_MAP.get(t, t)})
                 tickers_anchors[t] = old_anchors.get(t, {"pe_ttm": [], "pe_fwd": [], "ps_ttm": [], "earnings_dates": []})
+                if t in old_financials:
+                    tickers_financials[t] = old_financials[t]
 
     # Record per-ticker latest regular close & date in metadata for fast audit.
     latest_dates = []
@@ -896,6 +989,23 @@ def main() -> int:
             sv = pd.to_numeric(final_vol[t], errors="coerce").dropna()
             if not sv.empty:
                 rec["eod_volume"] = float(sv.iloc[-1])
+
+        # Backfill historical P/S anchors from stored financials for tickers (e.g. ARM, JPM)
+        # where Finnhub/Yahoo valuation_measures lacked historical P/S series.
+        arec = tickers_anchors.setdefault(t, {"pe_ttm": [], "pe_fwd": [], "ps_ttm": [], "earnings_dates": []})
+        if not arec.get("ps_ttm") and t in tickers_financials and t in final_reg.columns:
+            fb_shares = None
+            mc_v = _finite(rec.get("market_cap"))
+            px_v = _finite(rec.get("eod_close"))
+            if mc_v is not None and px_v is not None and px_v > 0:
+                fb_shares = mc_v / px_v
+            derived_ps = derive_ps_anchors_from_financials(
+                tickers_financials[t],
+                final_reg[t],
+                fallback_shares=fb_shares,
+            )
+            if derived_ps:
+                arec["ps_ttm"] = _merge_anchor_pairs(arec.get("ps_ttm"), derived_ps, max_val=300.0)
 
     stocks_as_of = max(latest_dates) if latest_dates else None
     bench_as_of = (
@@ -925,6 +1035,16 @@ def main() -> int:
     }
     with gzip.open(VALUATION_ANCHORS_PATH, "wt", encoding="utf-8") as fh:
         json.dump(anchors_payload, fh, ensure_ascii=False, separators=(",", ":"))
+
+    # Persist rolling 5Y annual + quarterly financial statements
+    financials_payload = {
+        "schema_version": 1,
+        "updated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "stocks_as_of": stocks_as_of,
+        "tickers": dict(sorted(tickers_financials.items())),
+    }
+    with gzip.open(FINANCIALS_PATH, "wt", encoding="utf-8") as fh:
+        json.dump(financials_payload, fh, ensure_ascii=False, separators=(",", ":"))
 
     # Persist idempotent daily EPS consensus revision snapshots
     if eps_rev_fresh_rows:
@@ -986,25 +1106,31 @@ def main() -> int:
         "tickers": dict(sorted(tickers_meta.items())),
     }
     META_PATH.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "stocks_as_of": stocks_as_of,
-                "benchmarks_as_of": bench_as_of,
-                "price_source": price_source,
-                "tickers_covered": meta_payload["tickers_count"],
-                "trailing_pe_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_pe")),
-                "forward_pe_covered": sum(1 for v in tickers_meta.values() if v.get("forward_pe")),
-                "trailing_ps_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_ps")),
-                "forward_ps_covered": sum(1 for v in tickers_meta.values() if v.get("forward_ps")),
-                "pe_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("pe_ttm")),
-                "ps_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("ps_ttm")),
-                "earnings_dates_covered": sum(1 for v in tickers_anchors.values() if v.get("earnings_dates")),
-                "snapshot_dates_count": snap_count,
-            },
-            ensure_ascii=False,
-        )
+
+    summary_stats = {
+        "stocks_as_of": stocks_as_of,
+        "benchmarks_as_of": bench_as_of,
+        "price_source": price_source,
+        "tickers_covered": meta_payload["tickers_count"],
+        "trailing_pe_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_pe")),
+        "forward_pe_covered": sum(1 for v in tickers_meta.values() if v.get("forward_pe")),
+        "trailing_ps_covered": sum(1 for v in tickers_meta.values() if v.get("trailing_ps")),
+        "forward_ps_covered": sum(1 for v in tickers_meta.values() if v.get("forward_ps")),
+        "pe_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("pe_ttm")),
+        "ps_anchors_covered": sum(1 for v in tickers_anchors.values() if v.get("ps_ttm")),
+        "earnings_dates_covered": sum(1 for v in tickers_anchors.values() if v.get("earnings_dates")),
+        "financials_covered": len(tickers_financials),
+        "revenue_yoy_covered": sum(1 for v in tickers_meta.values() if v.get("revenue_yoy") is not None),
+        "fy1_eps_yoy_covered": sum(1 for v in tickers_meta.values() if v.get("fy1_eps_yoy") is not None),
+        "snapshot_dates_count": snap_count,
+    }
+    write_store_manifest(
+        stocks_as_of=stocks_as_of,
+        benchmarks_as_of=bench_as_of,
+        tickers_count=meta_payload["tickers_count"],
+        extra_stats=summary_stats,
     )
+    print(json.dumps(summary_stats, ensure_ascii=False))
     return 0
 
 

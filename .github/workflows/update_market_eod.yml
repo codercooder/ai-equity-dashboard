@@ -2,26 +2,42 @@ name: Update market EOD snapshot
 
 on:
   workflow_dispatch:
+    inputs:
+      force_financials:
+        description: "Force refresh 5Y financial statements for all tickers"
+        required: false
+        default: false
+        type: boolean
   schedule:
-    - cron: "35 21 * * 1-5"
+    # Mon-Fri 22:05 UTC (17:05 EST / 18:05 EDT): 1h+ after US close so official
+    # closing prints and post-close valuation metrics are fully settled.
+    - cron: "05 22 * * 1-5"
   push:
     branches:
       - main
     paths:
       - "config.py"
+      - "store_schema.py"
       - "scripts/update_market_eod.py"
+      - "scripts/git_commit_and_push.sh"
       - ".github/workflows/update_market_eod.yml"
 
 permissions:
   contents: write
 
+concurrency:
+  group: data-store-main-push
+  cancel-in-progress: false
+
 jobs:
   update-market-eod:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -31,31 +47,37 @@ jobs:
       - name: Install updater dependencies
         run: python -m pip install --upgrade pandas numpy yfinance requests
 
-      - name: Refresh EOD price & universe store
+      - name: Refresh EOD price, valuation & financials store
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          FORCE_FINANCIALS_REFRESH: ${{ inputs.force_financials == true && '1' || '0' }}
         run: python scripts/update_market_eod.py
 
       - name: Commit EOD snapshot changes
         shell: bash
         run: |
-          if git diff --quiet -- data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_snapshots.csv data/ai_valuation_daily_snapshots.csv data/ai_eps_revision_snapshots.csv \
+          if git diff --quiet -- data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_snapshots.csv data/ai_valuation_daily_snapshots.csv data/ai_eps_revision_snapshots.csv data/ai_financials_history.json.gz data/store_manifest.json \
             && [ -f data/ai_universe_meta.json ] && git ls-files --error-unmatch data/ai_universe_meta.json >/dev/null 2>&1 \
             && [ -f data/ai_valuation_anchors.json.gz ] && git ls-files --error-unmatch data/ai_valuation_anchors.json.gz >/dev/null 2>&1 \
             && [ -f data/ai_valuation_daily_snapshots.csv ] && git ls-files --error-unmatch data/ai_valuation_daily_snapshots.csv >/dev/null 2>&1 \
-            && [ -f data/ai_eps_revision_snapshots.csv ] && git ls-files --error-unmatch data/ai_eps_revision_snapshots.csv >/dev/null 2>&1; then
+            && [ -f data/ai_eps_revision_snapshots.csv ] && git ls-files --error-unmatch data/ai_eps_revision_snapshots.csv >/dev/null 2>&1 \
+            && [ -f data/ai_financials_history.json.gz ] && git ls-files --error-unmatch data/ai_financials_history.json.gz >/dev/null 2>&1 \
+            && [ -f data/store_manifest.json ] && git ls-files --error-unmatch data/store_manifest.json >/dev/null 2>&1; then
             echo "No EOD data changes (e.g. market holiday)."
-            git checkout -- data/ai_universe_meta.json data/ai_valuation_anchors.json.gz 2>/dev/null || true
+            git checkout -- data/ai_universe_meta.json data/ai_valuation_anchors.json.gz data/store_manifest.json 2>/dev/null || true
             exit 0
           fi
-          git add data/ai_stocks_eod_close.csv.gz data/ai_stocks_eod_regular.csv.gz data/ai_stocks_eod_volume.csv.gz data/market_benchmarks_eod.csv.gz data/ai_universe_meta.json data/ai_universe_snapshots.csv data/ai_valuation_anchors.json.gz data/ai_valuation_daily_snapshots.csv data/ai_eps_revision_snapshots.csv
-          if git diff --cached --quiet; then
-            echo "No EOD changes staged."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Auto-update market EOD snapshot"
-          git push
+          bash scripts/git_commit_and_push.sh "Auto-update market EOD snapshot" \
+            data/ai_stocks_eod_close.csv.gz \
+            data/ai_stocks_eod_regular.csv.gz \
+            data/ai_stocks_eod_volume.csv.gz \
+            data/market_benchmarks_eod.csv.gz \
+            data/ai_universe_meta.json \
+            data/ai_universe_snapshots.csv \
+            data/ai_valuation_anchors.json.gz \
+            data/ai_valuation_daily_snapshots.csv \
+            data/ai_eps_revision_snapshots.csv \
+            data/ai_financials_history.json.gz \
+            data/store_manifest.json

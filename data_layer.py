@@ -23,21 +23,24 @@ import streamlit as st
 import yfinance as yf
 
 from config import NAME_MAP
+from store_schema import (
+    DATA_DIR,
+    EOD_BENCHMARKS_PATH,
+    EOD_EPS_REVISION_PATH,
+    EOD_FINANCIALS_PATH,
+    EOD_META_PATH,
+    EOD_STOCKS_ADJ_PATH,
+    EOD_STOCKS_REG_PATH,
+    EOD_STOCKS_VOL_PATH,
+    EOD_VALUATION_ANCHORS_PATH,
+    EOD_VALUATION_DAILY_PATH,
+    ROOT_DIR as BASE_DIR,
+    extract_financials_from_yfinance,
+)
 
 ET = ZoneInfo("America/New_York")
 INDEX_BASE_DATE = pd.Timestamp("2021-01-04")
 INDEX_BASE_VALUE = 1000.0
-
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-EOD_STOCKS_ADJ_PATH = DATA_DIR / "ai_stocks_eod_close.csv.gz"
-EOD_STOCKS_REG_PATH = DATA_DIR / "ai_stocks_eod_regular.csv.gz"
-EOD_STOCKS_VOL_PATH = DATA_DIR / "ai_stocks_eod_volume.csv.gz"
-EOD_BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
-EOD_META_PATH = DATA_DIR / "ai_universe_meta.json"
-EOD_VALUATION_ANCHORS_PATH = DATA_DIR / "ai_valuation_anchors.json.gz"
-EOD_VALUATION_DAILY_PATH = DATA_DIR / "ai_valuation_daily_snapshots.csv"
-EOD_EPS_REVISION_PATH = DATA_DIR / "ai_eps_revision_snapshots.csv"
 
 ALPACA_DATA_BASE = "https://data.alpaca.markets/v2"
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -190,6 +193,16 @@ def load_eod_store() -> dict:
         except Exception:
             eps_rev = pd.DataFrame()
 
+    financials = {}
+    if EOD_FINANCIALS_PATH.exists():
+        try:
+            with gzip.open(EOD_FINANCIALS_PATH, "rt", encoding="utf-8") as fh:
+                loaded_fin = json.load(fh)
+                if isinstance(loaded_fin, dict):
+                    financials = loaded_fin.get("tickers", loaded_fin)
+        except Exception:
+            financials = {}
+
     return {
         "stocks_adj": _read_eod_csv(EOD_STOCKS_ADJ_PATH),
         "stocks_reg": _read_eod_csv(EOD_STOCKS_REG_PATH),
@@ -199,6 +212,7 @@ def load_eod_store() -> dict:
         "val_anchors": val_anchors if isinstance(val_anchors, dict) else {},
         "val_daily": val_daily,
         "eps_rev": eps_rev,
+        "financials": financials if isinstance(financials, dict) else {},
     }
 
 
@@ -1182,21 +1196,104 @@ def stock_ohlcv(ticker: str) -> pd.DataFrame:
     return pd.DataFrame()
 
 
+def _safe_num(val) -> float:
+    try:
+        x = float(val)
+        return x if np.isfinite(x) else np.nan
+    except Exception:
+        return np.nan
+
+
+def _safe_ratio(a, b) -> float:
+    fa = _safe_num(a)
+    fb = _safe_num(b)
+    if not np.isfinite(fa) or not np.isfinite(fb) or fb == 0:
+        return np.nan
+    r = fa / fb
+    return r if np.isfinite(r) else np.nan
+
+
+def _ttm_from_quarterly_records(q_rows: list[dict], annual_rows: list[dict]) -> dict | None:
+    """Build a TTM summary row from the latest 4 quarterly records when newer than latest annual."""
+    if len(q_rows) < 4:
+        return None
+    last4 = q_rows[-4:]
+    dts = [pd.to_datetime(r.get("as_of"), errors="coerce") for r in last4]
+    if any(pd.isna(d) for d in dts):
+        return None
+    span_days = int((max(dts) - min(dts)).days)
+    if span_days < 240 or span_days > 400:
+        return None
+    q_asof = pd.Timestamp(max(dts)).tz_localize(None)
+    if annual_rows:
+        a_dts = [pd.to_datetime(r.get("as_of"), errors="coerce") for r in annual_rows]
+        a_dts = [pd.Timestamp(d).tz_localize(None) for d in a_dts if pd.notna(d)]
+        if a_dts and q_asof <= max(a_dts) + pd.Timedelta(days=30):
+            return None
+
+    def _sum4(field: str) -> float:
+        vals = [_safe_num(r.get(field)) for r in last4]
+        return float(sum(vals)) if all(np.isfinite(v) for v in vals) else np.nan
+
+    latest_q = last4[-1]
+    rev = _sum4("revenue")
+    gp = _sum4("gross_profit")
+    op = _sum4("operating_income")
+    ni = _sum4("net_income")
+    cfo = _sum4("cfo")
+    capex = _sum4("capex")
+    fcf = (cfo - capex) if (np.isfinite(cfo) and np.isfinite(capex)) else _sum4("fcf")
+    ebitda = _sum4("ebitda")
+    debt = _safe_num(latest_q.get("gross_debt"))
+    cash = _safe_num(latest_q.get("cash"))
+    net_debt = _safe_num(latest_q.get("net_debt"))
+    if not np.isfinite(net_debt) and np.isfinite(debt):
+        net_debt = debt - (cash if np.isfinite(cash) else 0.0)
+    assets = _safe_num(latest_q.get("total_assets"))
+
+    return {
+        "period": "TTM",
+        "as_of": q_asof.date().isoformat(),
+        "revenue": rev,
+        "gross_profit": gp,
+        "operating_income": op,
+        "net_income": ni,
+        "cfo": cfo,
+        "capex": capex,
+        "fcf": fcf,
+        "ebitda": ebitda,
+        "gross_debt": debt,
+        "cash": cash,
+        "net_debt": net_debt,
+        "total_assets": assets,
+    }
+
+
+@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
+def _ticker_financial_record(ticker: str) -> dict:
+    """Return a ticker's normalized 5Y annual + quarterly financial record (offline store first, Yahoo fallback)."""
+    fin_store = load_eod_store().get("financials") or {}
+    rec = fin_store.get(ticker)
+    if isinstance(rec, dict) and (rec.get("annual") or rec.get("quarterly")):
+        return rec
+
+    try:
+        obj = yf.Ticker(ticker)
+        extracted = extract_financials_from_yfinance(obj, fx_to_usd=1.0)
+        if isinstance(extracted, dict) and (extracted.get("annual") or extracted.get("quarterly")):
+            return extracted
+    except Exception:
+        pass
+    return {}
+
+
 @st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
 def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
     """Five-year annual + latest TTM cash-flow and leverage history.
 
-    Cash-flow metrics use Yahoo Finance reported statements:
-      FCF = operating cash flow - capital expenditure
-      CFO Margin = CFO / revenue
-      Capex / CFO = capital expenditure / CFO
-      FCF Margin = FCF / revenue
-      Gross Debt / Assets = total debt / total assets
-      Net Debt / EBITDA = (total debt - cash & short-term investments) / EBITDA
-
-    The TTM row is built from the latest four reported quarters when available.
-    Balance-sheet items use the latest quarter. Missing fields remain missing;
-    no values are backfilled from another security.
+    Reads from the persisted weekly-rolling offline financials store
+    (`data/ai_financials_history.json.gz`) first so Level 4 renders instantly
+    and resists Yahoo throttling, falling back to live Yahoo statements when absent.
     """
     columns = [
         "As Of",
@@ -1212,216 +1309,266 @@ def cashflow_leverage_history(ticker: str) -> pd.DataFrame:
         "Net Debt/EBITDA",
     ]
     empty = pd.DataFrame(columns=columns)
-
-    try:
-        obj = yf.Ticker(ticker)
-        income_a = obj.get_income_stmt(freq="yearly")
-        cash_a = obj.get_cash_flow(freq="yearly")
-        balance_a = obj.get_balance_sheet(freq="yearly")
-        income_q = obj.get_income_stmt(freq="quarterly")
-        cash_q = obj.get_cash_flow(freq="quarterly")
-        balance_q = obj.get_balance_sheet(freq="quarterly")
-    except Exception:
+    rec = _ticker_financial_record(ticker)
+    annual_rows = rec.get("annual") or []
+    quarterly_rows = rec.get("quarterly") or []
+    if not annual_rows and not quarterly_rows:
         return empty
 
-    aliases = {
-        "revenue": ["TotalRevenue", "OperatingRevenue"],
-        "cfo": ["OperatingCashFlow", "TotalCashFromOperatingActivities"],
-        "capex": ["CapitalExpenditure"],
-        "ebitda": ["EBITDA", "NormalizedEBITDA"],
-        "ebit": ["EBIT", "OperatingIncome"],
-        "depr": [
-            "DepreciationAndAmortization",
-            "Depreciation",
-            "DepreciationAmortizationDepletion",
-        ],
-        "debt": ["TotalDebt"],
-        "cash": [
-            "CashCashEquivalentsAndShortTermInvestments",
-            "CashAndCashEquivalents",
-        ],
-        "assets": ["TotalAssets"],
-    }
-
-    def _series(df: pd.DataFrame, key: str) -> pd.Series:
-        if df is None or df.empty:
-            return pd.Series(dtype=float)
-        for name in aliases[key]:
-            if name in df.index:
-                s = pd.to_numeric(df.loc[name], errors="coerce")
-                s.index = pd.to_datetime(s.index, errors="coerce")
-                s = s[~s.index.isna()].dropna()
-                return s[~s.index.duplicated(keep="last")].sort_index(ascending=False)
-        return pd.Series(dtype=float)
-
-    def _nearest(s: pd.Series, dt: pd.Timestamp, days: int = 120) -> float:
-        if s is None or s.empty:
-            return np.nan
-        idx = pd.to_datetime(s.index, errors="coerce")
-        diffs = np.abs((idx - pd.Timestamp(dt)).days)
-        if len(diffs) == 0:
-            return np.nan
-        pos = int(np.argmin(diffs))
-        if diffs[pos] > days:
-            return np.nan
-        try:
-            value = float(s.iloc[pos])
-            return value if np.isfinite(value) else np.nan
-        except Exception:
-            return np.nan
-
-    def _sum4(s: pd.Series) -> float:
-        if s is None or s.empty:
-            return np.nan
-        vals = pd.to_numeric(s, errors="coerce").dropna().sort_index(ascending=False).head(4)
-        if len(vals) < 4:
-            return np.nan
-        idx = pd.to_datetime(vals.index, errors="coerce")
-        if idx.isna().any():
-            return np.nan
-        span_days = int((idx.max() - idx.min()).days)
-        if span_days < 240 or span_days > 400:
-            return np.nan
-        return float(vals.sum())
-
-    def _latest(s: pd.Series) -> float:
-        if s is None or s.empty:
-            return np.nan
-        vals = pd.to_numeric(s, errors="coerce").dropna().sort_index(ascending=False)
-        return float(vals.iloc[0]) if len(vals) else np.nan
-
-    def _safe_div(a, b) -> float:
-        try:
-            a = float(a)
-            b = float(b)
-            if not np.isfinite(a) or not np.isfinite(b) or b == 0:
-                return np.nan
-            return a / b
-        except Exception:
-            return np.nan
-
-    annual = {
-        "revenue": _series(income_a, "revenue"),
-        "cfo": _series(cash_a, "cfo"),
-        "capex": _series(cash_a, "capex"),
-        "ebitda": _series(income_a, "ebitda"),
-        "ebit": _series(income_a, "ebit"),
-        "depr": _series(cash_a, "depr"),
-        "debt": _series(balance_a, "debt"),
-        "cash": _series(balance_a, "cash"),
-        "assets": _series(balance_a, "assets"),
-    }
-    quarterly = {
-        "revenue": _series(income_q, "revenue"),
-        "cfo": _series(cash_q, "cfo"),
-        "capex": _series(cash_q, "capex"),
-        "ebitda": _series(income_q, "ebitda"),
-        "ebit": _series(income_q, "ebit"),
-        "depr": _series(cash_q, "depr"),
-        "debt": _series(balance_q, "debt"),
-        "cash": _series(balance_q, "cash"),
-        "assets": _series(balance_q, "assets"),
-    }
-
-    anchor_series = annual["revenue"]
-    if anchor_series.empty:
-        anchor_series = annual["cfo"]
-    if anchor_series.empty:
-        anchor_series = annual["assets"]
-    if anchor_series.empty:
-        return empty
+    combined = list(annual_rows)
+    ttm_row = _ttm_from_quarterly_records(quarterly_rows, annual_rows)
+    if ttm_row is not None and np.isfinite(_safe_num(ttm_row.get("cfo"))) and np.isfinite(_safe_num(ttm_row.get("revenue"))):
+        combined.append(ttm_row)
 
     rows: list[dict] = []
-    annual_dates = list(pd.to_datetime(anchor_series.index, errors="coerce"))
-    annual_dates = [pd.Timestamp(x).tz_localize(None) for x in annual_dates if pd.notna(x)]
-    annual_dates = sorted(set(annual_dates), reverse=True)[:5]
-
-    for dt in sorted(annual_dates):
-        revenue = _nearest(annual["revenue"], dt)
-        cfo = _nearest(annual["cfo"], dt)
-        capex_raw = _nearest(annual["capex"], dt)
-        capex = abs(capex_raw) if np.isfinite(capex_raw) else np.nan
-        ebitda = _nearest(annual["ebitda"], dt)
-        if not np.isfinite(ebitda):
-            ebit = _nearest(annual["ebit"], dt)
-            depr = _nearest(annual["depr"], dt)
-            if np.isfinite(ebit) and np.isfinite(depr):
-                ebitda = ebit + abs(depr)
-        debt = _nearest(annual["debt"], dt)
-        cash = _nearest(annual["cash"], dt)
-        assets = _nearest(annual["assets"], dt)
-        fcf = cfo - capex if np.isfinite(cfo) and np.isfinite(capex) else np.nan
-
-        net_debt = (debt - (cash if np.isfinite(cash) else 0.0)) if np.isfinite(debt) else np.nan
-        rows.append({
-            "Period": str(dt.year),
-            "As Of": dt,
-            "CFO": cfo,
-            "Capex": capex,
-            "FCF": fcf,
-            "CFO Margin": _safe_div(cfo, revenue),
-            "Capex/CFO": _safe_div(capex, cfo),
-            "FCF Margin": _safe_div(fcf, revenue),
-            "Gross Debt": debt,
-            "Net Debt": net_debt,
-            "Gross Debt/Assets": _safe_div(debt, assets),
-            "Net Debt/EBITDA": _safe_div(net_debt, ebitda),
-        })
-
-    # Add a current TTM point only when four quarters are available and the
-    # quarter-end is newer than the latest annual statement.
-    q_dates = []
-    for key in ["revenue", "cfo", "assets"]:
-        if not quarterly[key].empty:
-            q_dates.extend(pd.to_datetime(quarterly[key].index, errors="coerce").dropna().tolist())
-    q_asof = max(q_dates) if q_dates else pd.NaT
-    latest_annual = max(annual_dates) if annual_dates else pd.NaT
-
-    revenue_ttm = _sum4(quarterly["revenue"])
-    cfo_ttm = _sum4(quarterly["cfo"])
-    capex_raw_ttm = _sum4(quarterly["capex"])
-    capex_ttm = abs(capex_raw_ttm) if np.isfinite(capex_raw_ttm) else np.nan
-    ebitda_ttm = _sum4(quarterly["ebitda"])
-    if not np.isfinite(ebitda_ttm):
-        ebit_ttm = _sum4(quarterly["ebit"])
-        depr_ttm = _sum4(quarterly["depr"])
-        if np.isfinite(ebit_ttm) and np.isfinite(depr_ttm):
-            ebitda_ttm = ebit_ttm + abs(depr_ttm)
-
-    if (
-        pd.notna(q_asof)
-        and np.isfinite(cfo_ttm)
-        and np.isfinite(revenue_ttm)
-        and (pd.isna(latest_annual) or pd.Timestamp(q_asof).tz_localize(None) > latest_annual + pd.Timedelta(days=30))
-    ):
-        debt = _latest(quarterly["debt"])
-        cash = _latest(quarterly["cash"])
-        assets = _latest(quarterly["assets"])
-        fcf_ttm = cfo_ttm - capex_ttm if np.isfinite(capex_ttm) else np.nan
-        net_debt_ttm = (debt - (cash if np.isfinite(cash) else 0.0)) if np.isfinite(debt) else np.nan
-        rows.append({
-            "Period": "TTM",
-            "As Of": pd.Timestamp(q_asof).tz_localize(None),
-            "CFO": cfo_ttm,
-            "Capex": capex_ttm,
-            "FCF": fcf_ttm,
-            "CFO Margin": _safe_div(cfo_ttm, revenue_ttm),
-            "Capex/CFO": _safe_div(capex_ttm, cfo_ttm),
-            "FCF Margin": _safe_div(fcf_ttm, revenue_ttm),
-            "Gross Debt": debt,
-            "Net Debt": net_debt_ttm,
-            "Gross Debt/Assets": _safe_div(debt, assets),
-            "Net Debt/EBITDA": _safe_div(net_debt_ttm, ebitda_ttm),
-        })
+    for item in combined:
+        dt = pd.to_datetime(item.get("as_of"), errors="coerce")
+        if pd.isna(dt):
+            continue
+        rev = _safe_num(item.get("revenue"))
+        cfo = _safe_num(item.get("cfo"))
+        capex = _safe_num(item.get("capex"))
+        fcf = _safe_num(item.get("fcf"))
+        if not np.isfinite(fcf) and np.isfinite(cfo) and np.isfinite(capex):
+            fcf = cfo - capex
+        debt = _safe_num(item.get("gross_debt"))
+        cash = _safe_num(item.get("cash"))
+        net_debt = _safe_num(item.get("net_debt"))
+        if not np.isfinite(net_debt) and np.isfinite(debt):
+            net_debt = debt - (cash if np.isfinite(cash) else 0.0)
+        assets = _safe_num(item.get("total_assets"))
+        ebitda = _safe_num(item.get("ebitda"))
+        rows.append(
+            {
+                "Period": str(item.get("period") or dt.year),
+                "As Of": pd.Timestamp(dt).tz_localize(None),
+                "CFO": cfo,
+                "Capex": capex,
+                "FCF": fcf,
+                "CFO Margin": _safe_ratio(cfo, rev),
+                "Capex/CFO": _safe_ratio(capex, cfo),
+                "FCF Margin": _safe_ratio(fcf, rev),
+                "Gross Debt": debt,
+                "Net Debt": net_debt,
+                "Gross Debt/Assets": _safe_ratio(debt, assets),
+                "Net Debt/EBITDA": _safe_ratio(net_debt, ebitda),
+            }
+        )
 
     if not rows:
         return empty
-
     out = pd.DataFrame(rows).set_index("Period")
     for col in columns:
         if col not in out.columns:
             out[col] = np.nan
     return out[columns]
+
+
+@st.cache_data(ttl=60 * 60 * 12, show_spinner=False)
+def revenue_profitability_history(ticker: str, freq: str = "quarterly") -> pd.DataFrame:
+    """Return Revenue, Gross Profit, Operating Income, and Margin history (quarterly or annual+TTM)."""
+    columns = [
+        "As Of",
+        "Revenue",
+        "Gross Profit",
+        "Operating Income",
+        "Net Income",
+        "Gross Margin",
+        "Operating Margin",
+        "Net Margin",
+    ]
+    empty = pd.DataFrame(columns=columns)
+    rec = _ticker_financial_record(ticker)
+    annual_rows = rec.get("annual") or []
+    quarterly_rows = rec.get("quarterly") or []
+
+    if freq == "quarterly":
+        source_rows = list(quarterly_rows)
+    else:
+        source_rows = list(annual_rows)
+        ttm_row = _ttm_from_quarterly_records(quarterly_rows, annual_rows)
+        if ttm_row is not None and np.isfinite(_safe_num(ttm_row.get("revenue"))):
+            source_rows.append(ttm_row)
+
+    if not source_rows:
+        return empty
+
+    rows: list[dict] = []
+    for item in source_rows:
+        dt = pd.to_datetime(item.get("as_of"), errors="coerce")
+        if pd.isna(dt):
+            continue
+        rev = _safe_num(item.get("revenue"))
+        gp = _safe_num(item.get("gross_profit"))
+        op = _safe_num(item.get("operating_income"))
+        ni = _safe_num(item.get("net_income"))
+        rows.append(
+            {
+                "Period": str(item.get("period") or dt.year),
+                "As Of": pd.Timestamp(dt).tz_localize(None),
+                "Revenue": rev,
+                "Gross Profit": gp,
+                "Operating Income": op,
+                "Net Income": ni,
+                "Gross Margin": _safe_ratio(gp, rev),
+                "Operating Margin": _safe_ratio(op, rev),
+                "Net Margin": _safe_ratio(ni, rev),
+            }
+        )
+
+    if not rows:
+        return empty
+    out = pd.DataFrame(rows).set_index("Period")
+    for col in columns:
+        if col not in out.columns:
+            out[col] = np.nan
+    return out[columns]
+
+
+@st.cache_data(ttl=60 * 60 * 4, show_spinner=False)
+def next_earnings_info(ticker: str) -> dict:
+    """Return next upcoming earnings date, days remaining, and consensus EPS estimate."""
+    today = datetime.now(ET).date()
+    store = load_eod_store()
+    meta_rec = (store.get("meta") or {}).get("tickers", {}).get(ticker, {})
+    fin_rec = (store.get("financials") or {}).get(ticker, {})
+
+    cand_date = fin_rec.get("next_earnings_date") or meta_rec.get("next_earnings_date")
+    cand_est = fin_rec.get("next_earnings_estimate")
+    if cand_est is None:
+        cand_est = meta_rec.get("next_earnings_estimate")
+    source = "EOD Store"
+
+    parsed_d = None
+    if cand_date:
+        ts = pd.to_datetime(cand_date, errors="coerce")
+        if pd.notna(ts) and pd.Timestamp(ts).date() >= today:
+            parsed_d = pd.Timestamp(ts).date()
+
+    # Live Yahoo calendar / earnings dates fallback if offline date is absent or already passed
+    if parsed_d is None:
+        try:
+            cal = yf.Ticker(ticker).calendar
+            if isinstance(cal, dict):
+                ed_vals = cal.get("Earnings Date")
+                if not isinstance(ed_vals, (list, tuple)):
+                    ed_vals = [ed_vals] if ed_vals is not None else []
+                future_ds = []
+                for v in ed_vals:
+                    ts = pd.to_datetime(v, errors="coerce")
+                    if pd.notna(ts) and pd.Timestamp(ts).date() >= today:
+                        future_ds.append(pd.Timestamp(ts).date())
+                if future_ds:
+                    parsed_d = min(future_ds)
+                    source = "Yahoo Calendar"
+                est = _safe_num(cal.get("Earnings Average"))
+                if np.isfinite(est):
+                    cand_est = float(est)
+        except Exception:
+            pass
+
+    if parsed_d is None:
+        ed = _earnings_dates(ticker)
+        if ed is not None and not ed.empty:
+            future_ds = []
+            for idx_d in pd.to_datetime(ed.index, errors="coerce"):
+                if pd.notna(idx_d):
+                    d_val = pd.Timestamp(idx_d).date()
+                    if d_val >= today:
+                        future_ds.append(d_val)
+            if future_ds:
+                parsed_d = min(future_ds)
+                source = "Yahoo Earnings"
+
+    est_num = _safe_num(cand_est)
+    return {
+        "date": parsed_d.isoformat() if parsed_d is not None else None,
+        "days_until": int((parsed_d - today).days) if parsed_d is not None else None,
+        "eps_estimate": float(est_num) if np.isfinite(est_num) else None,
+        "source": source if parsed_d is not None else None,
+    }
+
+
+@st.cache_data(ttl=60 * 30, show_spinner=False)
+def sector_growth_valuation_table(tickers: tuple[str, ...]) -> pd.DataFrame:
+    """Build an offline-first Valuation vs Growth summary table for sector scatter & peer comparison."""
+    store = load_eod_store()
+    meta_tickers = (store.get("meta") or {}).get("tickers", {}) if isinstance(store.get("meta"), dict) else {}
+    eps_rev_df = store.get("eps_rev")
+    fin_store = store.get("financials") or {}
+
+    # Pre-index latest EPS consensus row per ticker from ai_eps_revision_snapshots.csv
+    latest_eps_map: dict[str, dict] = {}
+    if isinstance(eps_rev_df, pd.DataFrame) and not eps_rev_df.empty and "ticker" in eps_rev_df.columns:
+        sorted_rev = eps_rev_df.sort_values("as_of")
+        for sym, grp in sorted_rev.groupby("ticker"):
+            last_row = grp.iloc[-1]
+            latest_eps_map[str(sym)] = {
+                "fy0": _safe_num(last_row.get("fy0_eps")),
+                "fy1": _safe_num(last_row.get("fy1_eps")),
+                "fy2": _safe_num(last_row.get("fy2_eps")),
+            }
+
+    rows: list[dict] = []
+    for sym in tickers:
+        m = meta_tickers.get(sym, {}) if isinstance(meta_tickers, dict) else {}
+        fpe = _safe_num(m.get("forward_pe"))
+        tpe = _safe_num(m.get("trailing_pe"))
+        fps = _safe_num(m.get("forward_ps"))
+        tps = _safe_num(m.get("trailing_ps"))
+        mcap = _safe_num(m.get("market_cap"))
+        fy1_yoy = _safe_num(m.get("fy1_eps_yoy"))
+        fy2_yoy = _safe_num(m.get("fy2_eps_yoy"))
+        rev_yoy = _safe_num(m.get("revenue_yoy"))
+        gm = _safe_num(m.get("gross_margin"))
+        om = _safe_num(m.get("operating_margin"))
+        fcf_m = _safe_num(m.get("fcf_margin"))
+
+        # Compute FY1/FY2 EPS YoY from eps_rev snapshots if not yet populated in meta
+        if not np.isfinite(fy1_yoy) and sym in latest_eps_map:
+            er = latest_eps_map[sym]
+            if np.isfinite(er["fy0"]) and er["fy0"] > 0 and np.isfinite(er["fy1"]):
+                fy1_yoy = (er["fy1"] - er["fy0"]) / er["fy0"]
+        if not np.isfinite(fy2_yoy) and sym in latest_eps_map:
+            er = latest_eps_map[sym]
+            if np.isfinite(er["fy1"]) and er["fy1"] > 0 and np.isfinite(er["fy2"]):
+                fy2_yoy = (er["fy2"] - er["fy1"]) / er["fy1"]
+
+        # Derive rev_yoy / margins from offline financials if missing in meta
+        if (not np.isfinite(rev_yoy) or not np.isfinite(gm)) and sym in fin_store:
+            from store_schema import summarize_financial_kpis
+
+            fk = summarize_financial_kpis(fin_store.get(sym))
+            if not np.isfinite(rev_yoy):
+                rev_yoy = _safe_num(fk.get("revenue_yoy"))
+            if not np.isfinite(gm):
+                gm = _safe_num(fk.get("gross_margin"))
+            if not np.isfinite(om):
+                om = _safe_num(fk.get("operating_margin"))
+            if not np.isfinite(fcf_m):
+                fcf_m = _safe_num(fk.get("fcf_margin"))
+
+        peg = (fpe / (fy1_yoy * 100.0)) if (np.isfinite(fpe) and fpe > 0 and np.isfinite(fy1_yoy) and fy1_yoy > 0.01) else np.nan
+        rows.append(
+            {
+                "Ticker": sym,
+                "Name": m.get("long_name") or NAME_MAP.get(sym, sym),
+                "Market Cap": mcap,
+                "Forward P/E": fpe,
+                "Trailing P/E": tpe,
+                "Forward P/S": fps,
+                "Trailing P/S": tps,
+                "FY1 EPS YoY": fy1_yoy,
+                "FY2 EPS YoY": fy2_yoy,
+                "PEG (Fwd)": peg,
+                "Revenue YoY": rev_yoy,
+                "Gross Margin": gm,
+                "Operating Margin": om,
+                "FCF Margin": fcf_m,
+            }
+        )
+
+    return pd.DataFrame(rows)
 
 
 @st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
@@ -2384,7 +2531,10 @@ def clear_single_stock_caches() -> None:
         eps_revision_trend,
         eps_consensus_context,
         company_event_snapshot,
+        _ticker_financial_record,
         cashflow_leverage_history,
+        revenue_profitability_history,
+        next_earnings_info,
     ):
         try:
             fn.clear()
@@ -2401,6 +2551,7 @@ def clear_all_market_caches() -> None:
         download_volume_history,
         market_caps,
         fundamentals_for,
+        sector_growth_valuation_table,
         yahoo_latest,
         alpaca_snapshots,
         finnhub_quotes,

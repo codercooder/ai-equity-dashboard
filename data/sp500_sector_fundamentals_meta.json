@@ -1,25 +1,25 @@
 {
-  "as_of": "2026-12-09",
-  "generated_at_utc": "2026-12-09T10:07:50.855179+00:00",
+  "as_of": "2026-12-16",
+  "generated_at_utc": "2026-12-16T03:33:08.432254+00:00",
   "source": "S&P 500 constituents from Wikipedia; company financial statements, market cap and prices from Yahoo Finance via yfinance; bank regulatory ratios from the FDIC BankFind Suite API",
   "universe_method": "Current S&P 500 constituents backcast to their complete annual financial history",
   "companies_requested": 503,
   "companies_processed": 503,
   "preserved_sectors": [],
-  "snapshot_dates_count": 2,
+  "snapshot_dates_count": 3,
   "history_window": "latest up to 5 complete fiscal years (>= 70% sector market-cap weight and >= 50% constituent coverage)",
   "excluded_incomplete_years": {
     "Information Technology": [
       {
         "year": 2026,
         "core_constituents": 36,
-        "weight_coverage": 0.7385,
+        "weight_coverage": 0.7278,
         "constituent_coverage": 0.4737
       },
       {
         "year": 2022,
         "core_constituents": 39,
-        "weight_coverage": 0.2604,
+        "weight_coverage": 0.2712,
         "constituent_coverage": 0.5132
       },
       {
@@ -33,13 +33,13 @@
       {
         "year": 2026,
         "core_constituents": 6,
-        "weight_coverage": 0.0357,
+        "weight_coverage": 0.0365,
         "constituent_coverage": 0.2727
       },
       {
         "year": 2021,
         "core_constituents": 1,
-        "weight_coverage": 0.0007,
+        "weight_coverage": 0.0009,
         "constituent_coverage": 0.0455
       }
     ],
@@ -47,7 +47,7 @@
       {
         "year": 2026,
         "core_constituents": 16,
-        "weight_coverage": 0.1624,
+        "weight_coverage": 0.1621,
         "constituent_coverage": 0.3333
       },
       {
@@ -61,13 +61,13 @@
       {
         "year": 2026,
         "core_constituents": 16,
-        "weight_coverage": 0.5926,
+        "weight_coverage": 0.5921,
         "constituent_coverage": 0.4848
       },
       {
         "year": 2022,
         "core_constituents": 16,
-        "weight_coverage": 0.3953,
+        "weight_coverage": 0.3958,
         "constituent_coverage": 0.4848
       }
     ],
@@ -75,7 +75,7 @@
       {
         "year": 2026,
         "core_constituents": 6,
-        "weight_coverage": 0.0592,
+        "weight_coverage": 0.0602,
         "constituent_coverage": 0.1017
       },
       {
@@ -89,7 +89,7 @@
       {
         "year": 2026,
         "core_constituents": 12,
-        "weight_coverage": 0.1471,
+        "weight_coverage": 0.1483,
         "constituent_coverage": 0.1446
       },
       {
@@ -103,7 +103,7 @@
       {
         "year": 2026,
         "core_constituents": 2,
-        "weight_coverage": 0.0793,
+        "weight_coverage": 0.0782,
         "constituent_coverage": 0.0833
       },
       {
@@ -125,7 +125,7 @@
       {
         "year": 2026,
         "core_constituents": 1,
-        "weight_coverage": 0.021,
+        "weight_coverage": 0.0212,
         "constituent_coverage": 0.0333
       },
       {
@@ -147,7 +147,7 @@
       {
         "year": 2026,
         "core_constituents": 4,
-        "weight_coverage": 0.1179,
+        "weight_coverage": 0.1213,
         "constituent_coverage": 0.0519
       },
       {

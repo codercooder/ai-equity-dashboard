@@ -2102,39 +2102,78 @@ def company_event_snapshot(ticker: str) -> dict[str, list[dict]]:
             "url": item["url"],
         })
 
-    # Announced future conference / presentation headlines.
+    # Announced future conference / presentation headlines from Yahoo news.
     for item in parsed_news:
         title_lower = item["title"].lower()
         if any(k in title_lower for k in future_kw):
             upcoming.append({
                 "date": "待定/见公告",
+                "sort_date": "9998-12-31",
                 "title": item["title"],
-                "detail": item["source"],
+                "detail": f"【公告动态】{item['source']}",
                 "url": item["url"],
             })
-        if len(upcoming) >= 3:
+        if len(upcoming) >= 2:
             break
 
-    # Yahoo earnings dates (shared cache with eps_history). Include only future dates.
-    earnings = _earnings_dates(ticker)
-
-    if earnings is not None and not earnings.empty:
-        dates = sorted(
-            dt.tz_convert(ET)
-            for dt in pd.to_datetime(earnings.index, utc=True, errors="coerce")
-            if pd.notna(dt)
+    # Targeted Google News RSS lookup for upcoming company keynotes / investor days / conferences (last 21 days)
+    try:
+        company_nm = NAME_MAP.get(ticker, ticker)
+        q_str = (
+            f'"{company_nm}" ("investor day" OR "analyst day" OR "keynote" OR "to present at" '
+            f'OR "will participate" OR "developer conference" OR "annual summit") when:21d'
         )
-        for dt_et in dates:
-            if dt_et >= now - pd.Timedelta(hours=6):
+        rss_url = f"https://news.google.com/rss/search?q={quote_plus(q_str)}&hl=en-US&gl=US&ceid=US:en"
+        r_rss = requests.get(rss_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+        if r_rss.ok:
+            root_xml = ET_XML.fromstring(r_rss.content)
+            seen_rss = {x["title"].lower() for x in upcoming}
+            added_rss = 0
+            for node in root_xml.findall(".//item")[:8]:
+                t_raw = (node.findtext("title") or "").strip()
+                if not t_raw or t_raw.lower() in seen_rss:
+                    continue
+                t_low = t_raw.lower()
+                if not any(
+                    kw in t_low
+                    for kw in (
+                        "investor day", "analyst day", "keynote", "conference", "summit",
+                        "present", "participate", "gtc", "build", "ignite", "re:invent",
+                        "wwdc", "connect", "dreamforce", "computex", "ces", "forum",
+                    )
+                ):
+                    continue
+                src_n = node.find("source")
+                src_txt = (src_n.text if src_n is not None and src_n.text else "Google News").strip()
+                lnk = (node.findtext("link") or "").strip() or None
                 upcoming.append({
-                    "date": dt_et.strftime("%Y-%m-%d"),
-                    "title": "财报 / Earnings",
-                    "detail": "Yahoo Finance earnings calendar",
-                    "url": None,
+                    "date": "近期公告",
+                    "sort_date": (now + pd.Timedelta(days=14)).strftime("%Y-%m-%d"),
+                    "title": t_raw,
+                    "detail": f"【近期活动公告】{src_txt}",
+                    "url": lnk,
                 })
-                break
+                seen_rss.add(t_raw.lower())
+                added_rss += 1
+                if added_rss >= 2:
+                    break
+    except Exception:
+        pass
 
-    # Company calendar fields such as ex-dividend date or earnings date.
+    # Confirmed next earnings date (offline-first with consensus EPS estimate)
+    earn_info = next_earnings_info(ticker)
+    if earn_info.get("date"):
+        est_txt = f" · 市场一致预期 EPS ${earn_info['eps_estimate']:.2f}" if earn_info.get("eps_estimate") is not None else ""
+        days_txt = f"（还有 {earn_info['days_until']} 天）" if earn_info.get("days_until") is not None else ""
+        upcoming.append({
+            "date": earn_info["date"],
+            "sort_date": earn_info["date"],
+            "title": f"财报发布 / Earnings{days_txt}",
+            "detail": f"【官方财报】{earn_info.get('source') or 'Yahoo Calendar'}{est_txt}",
+            "url": None,
+        })
+
+    # Company calendar fields such as ex-dividend date or dividend date.
     try:
         cal = obj.calendar
     except Exception:
@@ -2153,7 +2192,6 @@ def company_event_snapshot(ticker: str) -> dict[str, list[dict]]:
         return []
 
     label_map = {
-        "Earnings Date": "财报 / Earnings",
         "Ex-Dividend Date": "除息日 / Ex-Dividend",
         "Dividend Date": "股息支付日 / Dividend",
     }
@@ -2171,21 +2209,38 @@ def company_event_snapshot(ticker: str) -> dict[str, list[dict]]:
                 continue
             dt_et = dt.tz_convert(ET)
             if dt_et >= now - pd.Timedelta(hours=6):
+                d_iso = dt_et.strftime("%Y-%m-%d")
                 upcoming.append({
-                    "date": dt_et.strftime("%Y-%m-%d"),
+                    "date": d_iso,
+                    "sort_date": d_iso,
                     "title": label_map[str(key)],
-                    "detail": "Yahoo Finance company calendar",
+                    "detail": "【公司日历】Yahoo Finance",
                     "url": None,
                 })
 
-    # De-duplicate by (date, title), then order dated items ahead of undated announcements.
+    # Curated company-hosted flagship events & major industry conferences where this company has a key role
+    try:
+        from company_conferences import upcoming_company_conferences
+
+        conf_items = upcoming_company_conferences(ticker, ref_date=now.date(), horizon_months=10, max_items=5)
+        upcoming.extend(conf_items)
+    except Exception:
+        pass
+
+    # De-duplicate by (date, title), then order chronologically by sort_date.
     dedup = {}
     for item in upcoming:
         dedup[(item.get("date"), item.get("title"))] = item
     upcoming = list(dedup.values())
-    upcoming.sort(key=lambda x: (x.get("date") in {None, "待定/见公告"}, x.get("date") or "9999-12-31"))
+    upcoming.sort(
+        key=lambda x: (
+            x.get("date") in {None, "待定/见公告"},
+            x.get("sort_date") or x.get("date") or "9999-12-31",
+            0 if "财报" in str(x.get("title", "")) else (1 if "公司主场" in str(x.get("detail", "")) else 2),
+        )
+    )
 
-    return {"recent": recent[:5], "upcoming": upcoming[:6]}
+    return {"recent": recent[:5], "upcoming": upcoming[:8]}
 
 
 # -----------------------------------------------------------------------------

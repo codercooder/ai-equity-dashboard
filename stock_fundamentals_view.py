@@ -889,8 +889,8 @@ def render_level4_fundamentals(
         )
     level4_divider()
 
-    # 5. NEW: Revenue & Profitability (Gross Margin / Operating Margin)
-    level4_heading(5, f"{ticker} Revenue & 盈利能力（Gross / Operating Margin）")
+    # 5. Revenue, Net Profit & Profitability (Gross / Operating / Net Profit Margin)
+    level4_heading(5, f"{ticker} Revenue, Net Profit & 盈利能力（Gross / Operating / Net Margin）")
     rev_freq_choice = st.radio(
         "财报口径",
         ["季度（看增速拐点）", "年度 + TTM（看5年趋势）"],
@@ -901,52 +901,67 @@ def render_level4_fundamentals(
     is_quarterly = rev_freq_choice.startswith("季度")
     rev_df = revenue_profitability_history(ticker, freq="quarterly" if is_quarterly else "annual")
     if rev_df is None or rev_df.empty or not rev_df["Revenue"].notna().any():
-        # Auto-fallback to the other frequency if one is empty
         alt_freq = "annual" if is_quarterly else "quarterly"
         rev_df = revenue_profitability_history(ticker, freq=alt_freq)
         is_quarterly = (alt_freq == "quarterly")
 
     if rev_df is not None and not rev_df.empty and rev_df["Revenue"].notna().any():
         rev_b = pd.to_numeric(rev_df["Revenue"], errors="coerce") / 1e9
+        ni_b = pd.to_numeric(rev_df["Net Income"], errors="coerce") / 1e9
         gm_pct = pd.to_numeric(rev_df["Gross Margin"], errors="coerce") * 100.0
         om_pct = pd.to_numeric(rev_df["Operating Margin"], errors="coerce") * 100.0
+        nm_pct = pd.to_numeric(rev_df["Net Margin"], errors="coerce") * 100.0
 
         yoy_lag = 4 if is_quarterly else 1
         rev_yoy = _series_yoy_list(rev_b, lag=yoy_lag)
         rev_qoq = _series_yoy_list(rev_b, lag=1) if is_quarterly else [None] * len(rev_b)
+        ni_yoy = _series_yoy_list(ni_b, lag=yoy_lag, require_positive_base=False)
+        ni_qoq = _series_yoy_list(ni_b, lag=1, require_positive_base=False) if is_quarterly else [None] * len(ni_b)
 
-        # Compute 5Y annual Revenue YoY & 5Y mean margins from annual+TTM data for stable legend anchors
+        # Compute 5Y annual YoY & 5Y mean margins from annual+TTM data for stable legend anchors
         rev_ann_df = revenue_profitability_history(ticker, freq="annual")
         rev_5y_yoy = _annual_yoy_mean(pd.to_numeric(rev_ann_df["Revenue"], errors="coerce")) if not rev_ann_df.empty else None
+        ni_5y_yoy = _annual_yoy_mean(pd.to_numeric(rev_ann_df["Net Income"], errors="coerce"), require_positive_base=False) if not rev_ann_df.empty else None
         gm_5y_avg = five_year_mean(pd.to_numeric(rev_ann_df["Gross Margin"], errors="coerce") * 100.0) if not rev_ann_df.empty else five_year_mean(gm_pct)
         om_5y_avg = five_year_mean(pd.to_numeric(rev_ann_df["Operating Margin"], errors="coerce") * 100.0) if not rev_ann_df.empty else five_year_mean(om_pct)
+        nm_5y_avg = five_year_mean(pd.to_numeric(rev_ann_df["Net Margin"], errors="coerce") * 100.0) if not rev_ann_df.empty else five_year_mean(nm_pct)
 
         rev_leg = f"Revenue (5Y YoY均值 {_fmt_growth_tag(rev_5y_yoy)})" if rev_5y_yoy is not None else "Revenue"
+        ni_leg = f"Net Profit (5Y YoY均值 {_fmt_growth_tag(ni_5y_yoy)})" if ni_5y_yoy is not None else "Net Profit"
         gm_leg = f"Gross Margin (5Y均值 {gm_5y_avg:.1f}%)" if gm_5y_avg is not None else "Gross Margin"
         om_leg = f"Operating Margin (5Y均值 {om_5y_avg:.1f}%)" if om_5y_avg is not None else "Operating Margin"
+        nm_leg = f"Net Profit Margin (5Y均值 {nm_5y_avg:.1f}%)" if nm_5y_avg is not None else "Net Profit Margin"
 
-        rev_texts = []
-        rev_custom = []
-        for v, gy, gq in zip(rev_b, rev_yoy, rev_qoq):
-            rev_custom.append([_fmt_growth_tag(gy), _fmt_growth_tag(gq)])
-            if pd.notna(v):
-                if is_quarterly:
-                    if gy is not None and gq is not None:
-                        rev_texts.append(f"{v:.2f}<br>({_fmt_growth_tag(gy, decimals=0)}, {_fmt_growth_tag(gq, decimals=0)})")
-                    elif gq is not None:
-                        rev_texts.append(f"{v:.2f}<br>(QoQ {_fmt_growth_tag(gq, decimals=0)})")
+        def _bar_growth_labels(series_b: pd.Series, yoy_list: list, qoq_list: list) -> tuple[list[str], list[list[str]]]:
+            txts: list[str] = []
+            cust: list[list[str]] = []
+            for v, gy, gq in zip(series_b, yoy_list, qoq_list):
+                cust.append([_fmt_growth_tag(gy), _fmt_growth_tag(gq)])
+                if pd.notna(v):
+                    if is_quarterly:
+                        if gy is not None and gq is not None:
+                            txts.append(f"<b>{v:.2f}</b><br><b>({_fmt_growth_tag(gy, decimals=0)}, {_fmt_growth_tag(gq, decimals=0)})</b>")
+                        elif gq is not None:
+                            txts.append(f"<b>{v:.2f}</b><br><b>(QoQ {_fmt_growth_tag(gq, decimals=0)})</b>")
+                        else:
+                            txts.append(f"<b>{v:.2f}</b>")
                     else:
-                        rev_texts.append(f"{v:.2f}")
+                        if gy is not None:
+                            txts.append(f"<b>{v:.1f}</b><br><b>({_fmt_growth_tag(gy, decimals=0)})</b>")
+                        else:
+                            txts.append(f"<b>{v:.1f}</b>")
                 else:
-                    rev_texts.append(f"{v:.1f} ({_fmt_growth_tag(gy, decimals=0)})" if gy is not None else f"{v:.1f}")
-            else:
-                rev_texts.append("")
+                    txts.append("")
+            return txts, cust
+
+        rev_texts, rev_custom = _bar_growth_labels(rev_b, rev_yoy, rev_qoq)
+        ni_texts, ni_custom = _bar_growth_labels(ni_b, ni_yoy, ni_qoq)
 
         rp_fig = make_subplots(
             rows=2,
             cols=1,
             shared_xaxes=True,
-            vertical_spacing=0.15,
+            vertical_spacing=0.16,
             row_heights=[0.52, 0.48],
         )
         rp_fig.add_trace(
@@ -954,7 +969,7 @@ def render_level4_fundamentals(
                 x=rev_df.index,
                 y=rev_b,
                 name=rev_leg,
-                marker_color="rgba(59, 130, 246, 0.72)",
+                marker_color="rgba(59, 130, 246, 0.78)",
                 text=rev_texts,
                 textposition="outside",
                 textfont=dict(color="#60a5fa", size=10),
@@ -969,50 +984,66 @@ def render_level4_fundamentals(
             row=1,
             col=1,
         )
+        if ni_b.notna().any():
+            rp_fig.add_trace(
+                go.Bar(
+                    x=rev_df.index,
+                    y=ni_b,
+                    name=ni_leg,
+                    marker_color="rgba(16, 185, 129, 0.78)",
+                    text=ni_texts,
+                    textposition="outside",
+                    textfont=dict(color="#34d399", size=10),
+                    cliponaxis=False,
+                    customdata=ni_custom,
+                    hovertemplate=(
+                        "<b>$%{y:.2f}B</b> (YoY %{customdata[0]}, QoQ %{customdata[1]})<extra>Net Profit</extra>"
+                        if is_quarterly
+                        else "<b>$%{y:.2f}B</b> (YoY %{customdata[0]})<extra>Net Profit</extra>"
+                    ),
+                ),
+                row=1,
+                col=1,
+            )
+        rp_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.4)", row=1, col=1)
 
         gm_yoy = _series_yoy_list(gm_pct, lag=yoy_lag, require_positive_base=False)
         om_yoy = _series_yoy_list(om_pct, lag=yoy_lag, require_positive_base=False)
+        nm_yoy = _series_yoy_list(nm_pct, lag=yoy_lag, require_positive_base=False)
 
-        if gm_pct.notna().any():
+        margin_specs = [
+            ("Gross Margin", gm_leg, gm_pct, gm_yoy, "#3b82f6", "#60a5fa", "top left"),
+            ("Operating Margin", om_leg, om_pct, om_yoy, "#f59e0b", "#fbbf24", "top right"),
+            ("Net Profit Margin", nm_leg, nm_pct, nm_yoy, "#10b981", "#34d399", "bottom left"),
+        ]
+        for m_short, m_leg, m_vals, m_yoy, l_col, t_col, t_pos in margin_specs:
+            if not m_vals.notna().any():
+                continue
             rp_fig.add_trace(
                 go.Scatter(
                     x=rev_df.index,
-                    y=gm_pct,
+                    y=m_vals,
                     mode="lines+markers+text",
-                    name=gm_leg,
-                    line=dict(color="#3b82f6", width=2.3),
-                    marker=dict(color="#3b82f6", size=6.5),
-                    text=[f"{v:.1f}%" if pd.notna(v) else "" for v in gm_pct],
-                    textposition="top center",
-                    textfont=dict(color="#60a5fa", size=10),
-                    customdata=[_fmt_growth_tag(g) for g in gm_yoy],
-                    hovertemplate="<b>%{y:.2f}%</b> (YoY %{customdata})<extra>Gross Margin</extra>",
-                ),
-                row=2,
-                col=1,
-            )
-        if om_pct.notna().any():
-            rp_fig.add_trace(
-                go.Scatter(
-                    x=rev_df.index,
-                    y=om_pct,
-                    mode="lines+markers+text",
-                    name=om_leg,
-                    line=dict(color="#10b981", width=2.3),
-                    marker=dict(color="#10b981", size=6.5),
-                    text=[f"{v:.1f}%" if pd.notna(v) else "" for v in om_pct],
-                    textposition="bottom center",
-                    textfont=dict(color="#34d399", size=10),
-                    customdata=[_fmt_growth_tag(g) for g in om_yoy],
-                    hovertemplate="<b>%{y:.2f}%</b> (YoY %{customdata})<extra>Operating Margin</extra>",
+                    name=m_leg,
+                    line=dict(color=l_col, width=2.3),
+                    marker=dict(color=l_col, size=6.5),
+                    text=[f"<b>{v:.1f}%</b>" if pd.notna(v) else "" for v in m_vals],
+                    textposition=t_pos,
+                    textfont=dict(color=t_col, size=10.5),
+                    cliponaxis=False,
+                    customdata=[_fmt_growth_tag(g) for g in m_yoy],
+                    hovertemplate="<b>%{y:.2f}%</b> (YoY %{customdata})<extra>" + m_short + "</extra>",
                 ),
                 row=2,
                 col=1,
             )
         rp_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.4)", row=2, col=1)
         rp_fig.update_layout(
-            height=540,
-            margin=dict(l=18, r=18, t=68, b=38),
+            height=580,
+            barmode="group",
+            bargap=0.22,
+            bargroupgap=0.06,
+            margin=dict(l=30, r=36, t=82, b=42),
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
             hovermode="x unified",
@@ -1020,17 +1051,17 @@ def render_level4_fundamentals(
             legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0, bgcolor="rgba(0,0,0,0)"),
         )
         rp_fig.update_xaxes(showgrid=False, zeroline=False, showline=True, linecolor="rgba(127,127,127,.22)", ticks="outside", ticklen=4)
-        rp_fig.update_yaxes(title_text="Revenue (USD bn)", showgrid=True, gridcolor="rgba(127,127,127,.14)", zeroline=False, row=1, col=1)
+        rp_fig.update_yaxes(title_text="Revenue & Net Profit (USD bn)", showgrid=True, gridcolor="rgba(127,127,127,.14)", zeroline=False, row=1, col=1)
         rp_fig.update_yaxes(title_text="Margin (%)", ticksuffix="%", showgrid=True, gridcolor="rgba(127,127,127,.14)", zeroline=False, row=2, col=1)
         st.plotly_chart(rp_fig, use_container_width=True, config={"displaylogo": False})
         st.caption(
-            "上半图展示营收规模与增速（季度口径括号为 YoY 同比、QoQ 环比；年度口径为 YoY 同比）；下半图蓝线 Gross Margin 置顶、绿线 Operating Margin 置底，图例括号为近 5 年年均增速/均值。"
+            "上半图并列对比 Revenue（蓝柱）与 Net Profit（绿柱）及其增长率；下半图叠加 Gross Margin（左上）、Operating Margin（右上）与 Net Profit Margin（左下），图例括号为近 5 年年均增速/均值。"
         )
     else:
         st.caption(f"{ticker}：暂未获取到营收与利润率历史数据。")
     level4_divider()
 
-    # 6. EPS: Reported Quarterly & TTM
+    # 6. EPS: Reported Quarterly & TTM (bold labels)
     level4_heading(6, f"{ticker} EPS — Reported Quarterly / TTM")
     if eps_df is not None and not eps_df.empty and eps_df["Quarterly EPS"].notna().any():
         eps_full = eps_df.copy().sort_index()
@@ -1084,7 +1115,7 @@ def render_level4_fundamentals(
                 qoq_s = _fmt_growth_tag(r["Q_QoQ"], decimals=0 if compact_mode else 1)
                 q_custom.append([_fmt_growth_tag(r["Q_YoY"]), _fmt_growth_tag(r["Q_QoQ"])])
                 if pd.notna(v):
-                    q_texts.append(f"{v:.2f}" if compact_mode else f"{v:.2f}<br>({yoy_s}, {qoq_s})")
+                    q_texts.append(f"<b>{v:.2f}</b>" if compact_mode else f"<b>{v:.2f}</b><br><b>({yoy_s}, {qoq_s})</b>")
                 else:
                     q_texts.append("")
 
@@ -1096,7 +1127,7 @@ def render_level4_fundamentals(
                     marker_color="rgba(59, 130, 246, 0.55)",
                     text=q_texts,
                     textposition="outside",
-                    textfont=dict(color="#60a5fa", size=9.5),
+                    textfont=dict(color="#60a5fa", size=10),
                     cliponaxis=False,
                     customdata=q_custom,
                     hovertemplate="<b>$%{y:.2f}</b> (YoY %{customdata[0]}, QoQ %{customdata[1]})<extra>Quarterly EPS</extra>",
@@ -1111,7 +1142,7 @@ def render_level4_fundamentals(
                     qoq_s = _fmt_growth_tag(r["TTM_QoQ"], decimals=0 if compact_mode else 1)
                     ttm_custom.append([_fmt_growth_tag(r["TTM_YoY"]), _fmt_growth_tag(r["TTM_QoQ"])])
                     if pd.notna(v):
-                        ttm_texts.append(f"{v:.2f} ({yoy_s})" if compact_mode else f"{v:.2f} ({yoy_s}, {qoq_s})")
+                        ttm_texts.append(f"<b>{v:.2f} ({yoy_s})</b>" if compact_mode else f"<b>{v:.2f} ({yoy_s}, {qoq_s})</b>")
                     else:
                         ttm_texts.append("")
                 eps_fig.add_trace(
@@ -1121,17 +1152,18 @@ def render_level4_fundamentals(
                         mode="lines+markers+text",
                         text=ttm_texts,
                         textposition="top center",
-                        textfont=dict(color="#fbbf24", size=10),
+                        textfont=dict(color="#fbbf24", size=10.5),
                         line=dict(color="#f59e0b", width=2.3),
                         marker=dict(color="#f59e0b", size=6),
+                        cliponaxis=False,
                         name=ttm_name,
                         customdata=ttm_custom,
                         hovertemplate="<b>$%{y:.2f}</b> (YoY %{customdata[0]}, QoQ %{customdata[1]})<extra>TTM EPS</extra>",
                     )
                 )
             eps_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.45)")
-            style_level4_chart(eps_fig, height=350, yaxis_title="EPS ($)", showlegend=True)
-            eps_fig.update_layout(margin=dict(l=18, r=18, t=58, b=38))
+            style_level4_chart(eps_fig, height=360, yaxis_title="EPS ($)", showlegend=True)
+            eps_fig.update_layout(margin=dict(l=18, r=18, t=60, b=38))
             st.plotly_chart(eps_fig, use_container_width=True, config={"displaylogo": False})
             yoy_note = f" · 近5年 TTM EPS 年均 YoY 增长：**{_fmt_growth_tag(eps_5y_annual_yoy)}**" if eps_5y_annual_yoy is not None else ""
             st.caption(f"括号内为 (YoY 同比, QoQ 环比) 增长率{yoy_note}。数据来源：Yahoo + 离线沉淀 reported quarterly EPS。")
@@ -1141,7 +1173,7 @@ def render_level4_fundamentals(
         st.caption(f"{ticker}：所选时间范围内暂无可用的 EPS 历史数据。")
     level4_divider()
 
-    # 7. EPS Consensus Revision
+    # 7. EPS Consensus Revision (bold labels)
     level4_heading(7, f"{ticker} EPS Consensus Revision")
     if eps_revision_df is not None and not eps_revision_df.empty and eps_revision_df.notna().any().any():
         rev_fig = go.Figure()
@@ -1173,7 +1205,7 @@ def render_level4_fundamentals(
                 g_str = _fmt_growth_tag(g)
                 yoy_tags.append(g_str)
                 if pd.notna(v) and idx_i in label_indices:
-                    point_texts.append(f"{v:.2f} ({g_str})" if g is not None else f"{v:.2f}")
+                    point_texts.append(f"<b>{v:.2f} ({g_str})</b>" if g is not None else f"<b>{v:.2f}</b>")
                 else:
                     point_texts.append("")
 
@@ -1187,13 +1219,14 @@ def render_level4_fundamentals(
                     textfont=dict(color=txt_col, size=10.5),
                     line=dict(color=line_col, width=2.4),
                     marker=dict(color=line_col, size=6.5),
+                    cliponaxis=False,
                     name=col,
                     customdata=yoy_tags,
                     hovertemplate="<b>$%{y:.2f}</b> (YoY %{customdata})<extra>" + col + "</extra>",
                 )
             )
-        style_level4_chart(rev_fig, height=340, yaxis_title="Consensus EPS ($)", showlegend=True)
-        rev_fig.update_layout(margin=dict(l=18, r=24, t=54, b=38))
+        style_level4_chart(rev_fig, height=345, yaxis_title="Consensus EPS ($)", showlegend=True)
+        rev_fig.update_layout(margin=dict(l=18, r=28, t=56, b=40))
         st.plotly_chart(rev_fig, use_container_width=True, config={"displaylogo": False})
 
         extra_bits = [
@@ -1221,7 +1254,7 @@ def render_level4_fundamentals(
         st.caption(f"{ticker}：暂未获取到可用的分析师 EPS revision 数据。")
     level4_divider()
 
-    # 8. Recent Activities / Upcoming Events
+    # 8. Recent Activities / Upcoming Events (enriched with flagship company events & key conferences)
     level4_heading(8, f"{ticker} 近期活动 / 下一阶段重要事件")
     recent_col, upcoming_col = st.columns(2, gap="large")
     with recent_col:
@@ -1241,10 +1274,10 @@ def render_level4_fundamentals(
             st.caption("暂未获取到可用的近期活动 / 公司动态。")
 
     with upcoming_col:
-        st.markdown("**下一阶段重要事件**")
+        st.markdown("**下一阶段重要事件（财报 · 公司主场大会 · 核心行业会议）**")
         upcoming_items = event_snapshot.get("upcoming", []) if event_snapshot else []
         if upcoming_items:
-            for item in upcoming_items[:6]:
+            for item in upcoming_items[:8]:
                 date_txt = item.get("date") or "待定"
                 title = item.get("title") or "重要事件"
                 detail = item.get("detail")
@@ -1255,7 +1288,9 @@ def render_level4_fundamentals(
                 st.markdown(line, unsafe_allow_html=True)
         else:
             st.caption("暂未获取到已公布的下一阶段重要事件。")
-    st.caption("事件模块优先展示 Yahoo Finance 可获取的公司活动/新闻与公司日历；未公开或数据源未覆盖的活动不会推断补齐。")
+    st.caption(
+        "下一阶段重要事件综合展示：① 官方财报/除息日历；② 近期媒体公告的投资者日/演讲活动；③ 该公司主场旗舰大会（如 GTC / Build / re:Invent / WWDC 等【公司主场】）及扮演重要角色的顶级行业峰会（【核心参会】，年度常规窗口清晰标注）。"
+    )
     level4_divider()
 
     # 9..11. Cash Flow & Balance Sheet Leverage
@@ -1280,7 +1315,7 @@ def render_level4_fundamentals(
     if not financial_asof.empty:
         st.caption(f"最新财务观测截至：{financial_asof.iloc[-1].strftime('%Y-%m-%d')}")
 
-    # 9. Cash Generation & Reinvestment
+    # 9. Cash Generation & Reinvestment: CFO above bar, Capex below bar, FCF bottom-right of line (all bold)
     level4_heading(9, f"{ticker} Cash Generation & Reinvestment")
     cfo_s = finance_view["CFO $B"]
     capex_s = finance_view["Capex $B"]
@@ -1303,14 +1338,14 @@ def render_level4_fundamentals(
             x=finance_view.index,
             y=cfo_s,
             name=cfo_name,
-            marker_color="rgba(59, 130, 246, 0.72)",
+            marker_color="rgba(59, 130, 246, 0.74)",
             text=[
-                f"{v:.1f}<br>({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.1f}" if pd.notna(v) else "")
+                f"<b>{v:.1f}</b><br><b>({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.1f}</b>" if pd.notna(v) else "")
                 for v, g in zip(cfo_s, cfo_yoy)
             ],
-            textposition="inside",
-            insidetextanchor="end",
-            textfont=dict(color="#e0f2fe", size=10),
+            textposition="outside",
+            textfont=dict(color="#60a5fa", size=10.5),
+            cliponaxis=False,
             customdata=[_fmt_growth_tag(g) for g in cfo_yoy],
             hovertemplate="<b>$%{y:.2f}B</b> (YoY %{customdata})<extra>CFO</extra>",
         )
@@ -1322,11 +1357,11 @@ def render_level4_fundamentals(
             name=capex_name,
             marker_color="rgba(245, 158, 11, 0.78)",
             text=[
-                f"-{v:.1f}<br>({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"-{v:.1f}" if pd.notna(v) else "")
+                f"<b>-{v:.1f}</b><br><b>({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>-{v:.1f}</b>" if pd.notna(v) else "")
                 for v, g in zip(capex_s, capex_yoy)
             ],
             textposition="outside",
-            textfont=dict(color="#fbbf24", size=10),
+            textfont=dict(color="#fbbf24", size=10.5),
             cliponaxis=False,
             customdata=[_fmt_growth_tag(g) for g in capex_yoy],
             hovertemplate="<b>$%{y:.2f}B</b> (YoY %{customdata})<extra>Capex (outflow)</extra>",
@@ -1341,42 +1376,36 @@ def render_level4_fundamentals(
             line=dict(color="#10b981", width=2.5),
             marker=dict(color="#10b981", size=7),
             text=[
-                f"{v:.1f} ({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.1f}" if pd.notna(v) else "")
+                f"<b>{v:.1f} ({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.1f}</b>" if pd.notna(v) else "")
                 for v, g in zip(fcf_s, fcf_yoy)
             ],
-            textposition="top center",
+            textposition="bottom right",
             textfont=dict(color="#34d399", size=10.5),
+            cliponaxis=False,
             customdata=[_fmt_growth_tag(g) for g in fcf_yoy],
             hovertemplate="<b>$%{y:.2f}B</b> (YoY %{customdata})<extra>FCF</extra>",
         )
     )
     cash_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.45)")
-    style_level4_chart(cash_fig, height=385, yaxis_title="USD bn", showlegend=True)
-    cash_fig.update_layout(barmode="relative", margin=dict(l=18, r=18, t=58, b=38))
+    style_level4_chart(cash_fig, height=400, yaxis_title="USD bn", showlegend=True)
+    cash_fig.update_layout(barmode="relative", margin=dict(l=22, r=52, t=68, b=46))
     st.plotly_chart(cash_fig, use_container_width=True, config={"displaylogo": False})
-    st.caption("Capex 以现金流出绘制在零轴下方；FCF = CFO - Capex。标签内为 YoY 同比增速，浅蓝在柱内（CFO）、绿在线上（FCF）、橙在柱下（Capex）错开展示。")
+    st.caption("Capex 以现金流出绘制在零轴下方；FCF = CFO - Capex。CFO 数字置于柱上方、Capex 置于柱下方、FCF 置于折线右下方，括号内为 YoY 同比增速。")
     level4_divider()
 
-    # 10. Cash Flow Conversion
+    # 10. Cash Flow Conversion: CFO Margin top-left, Capex/CFO bottom-right, FCF Margin bottom-left (all bold)
     level4_heading(10, f"{ticker} Cash Flow Conversion")
     conversion_fig = go.Figure()
     cfo_m_vals = pd.to_numeric(finance_view["CFO Margin"], errors="coerce") * 100.0
     capex_cfo_vals = pd.to_numeric(finance_view["Capex/CFO"], errors="coerce") * 100.0
     fcf_m_vals = pd.to_numeric(finance_view["FCF Margin"], errors="coerce") * 100.0
 
-    capex_positions = []
-    for cv, fv in zip(capex_cfo_vals, fcf_m_vals):
-        if pd.notna(cv) and pd.notna(fv) and abs(cv - fv) < 12.0 and cv <= fv:
-            capex_positions.append("bottom center")
-        else:
-            capex_positions.append("top center")
-
     conv_specs = [
-        ("CFO Margin", cfo_m_vals, "#3b82f6", "#60a5fa", ["top center"] * len(cfo_m_vals)),
-        ("Capex / CFO", capex_cfo_vals, "#f59e0b", "#fbbf24", capex_positions),
-        ("FCF Margin", fcf_m_vals, "#10b981", "#34d399", ["bottom center"] * len(fcf_m_vals)),
+        ("CFO Margin", cfo_m_vals, "#3b82f6", "#60a5fa", "top left"),
+        ("Capex / CFO", capex_cfo_vals, "#f59e0b", "#fbbf24", "bottom right"),
+        ("FCF Margin", fcf_m_vals, "#10b981", "#34d399", "bottom left"),
     ]
-    for label, vals, line_col, txt_col, positions in conv_specs:
+    for label, vals, line_col, txt_col, pos in conv_specs:
         yoy_mean_c = _annual_yoy_mean(vals)
         yoy_list_c = _series_yoy_list(vals)
         leg_name = f"{label} (5Y YoY均值 {_fmt_growth_tag(yoy_mean_c)})" if yoy_mean_c is not None else label
@@ -1388,9 +1417,10 @@ def render_level4_fundamentals(
                 name=leg_name,
                 line=dict(color=line_col, width=2.2),
                 marker=dict(color=line_col, size=6.5),
-                text=[f"{v:.1f}%" if pd.notna(v) else "" for v in vals],
-                textposition=positions,
+                text=[f"<b>{v:.1f}%</b>" if pd.notna(v) else "" for v in vals],
+                textposition=pos,
                 textfont=dict(color=txt_col, size=10.5),
+                cliponaxis=False,
                 customdata=[_fmt_growth_tag(g) for g in yoy_list_c],
                 hovertemplate="<b>%{y:.1f}%</b> (YoY %{customdata})<extra>" + label + "</extra>",
             )
@@ -1405,13 +1435,13 @@ def render_level4_fundamentals(
         annotation_position="top left",
         annotation_font=dict(size=10, color="#fbbf24"),
     )
-    style_level4_chart(conversion_fig, height=360, yaxis_title="Percent (%)", showlegend=True)
-    conversion_fig.update_layout(margin=dict(l=18, r=18, t=58, b=38))
+    style_level4_chart(conversion_fig, height=370, yaxis_title="Percent (%)", showlegend=True)
+    conversion_fig.update_layout(margin=dict(l=34, r=42, t=62, b=42))
     st.plotly_chart(conversion_fig, use_container_width=True, config={"displaylogo": False})
-    st.caption("蓝线 CFO Margin 标签置顶、绿线 FCF Margin 标签置底、橙线 Capex / CFO 自动错位；图例括号为近 5 年年均 YoY 变动。")
+    st.caption("蓝线 CFO Margin 标签置左上方、橙线 Capex / CFO 置右下方、绿线 FCF Margin 置左下方；图例括号为近 5 年年均 YoY 变动。")
     level4_divider()
 
-    # 11. Debt & Leverage
+    # 11. Debt & Leverage: grouped Gross Debt & Net Debt bars on Row 1; Debt/Assets top-left & Net Debt/EBITDA bottom-right on Row 2 (all bold)
     level4_heading(11, f"{ticker} Debt & Leverage")
     leverage_fig = make_subplots(
         rows=2,
@@ -1436,9 +1466,9 @@ def render_level4_fundamentals(
             x=finance_view.index,
             y=debt_b,
             name=debt_leg,
-            marker_color="rgba(59, 130, 246, 0.72)",
+            marker_color="rgba(59, 130, 246, 0.78)",
             text=[
-                f"{v:.1f} ({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.1f}" if pd.notna(v) else "")
+                f"<b>{v:.1f}</b><br><b>({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.1f}</b>" if pd.notna(v) else "")
                 for v, g in zip(debt_b, debt_yoy)
             ],
             textposition="outside",
@@ -1451,24 +1481,19 @@ def render_level4_fundamentals(
         col=1,
     )
     if net_debt_b.notna().any():
-        nd_positions = [
-            "bottom center" if (pd.notna(nv) and pd.notna(dv) and nv <= dv) else "top center"
-            for nv, dv in zip(net_debt_b, debt_b)
-        ]
         leverage_fig.add_trace(
-            go.Scatter(
+            go.Bar(
                 x=finance_view.index,
                 y=net_debt_b,
-                mode="lines+markers+text",
                 name=ndebt_leg,
-                line=dict(color="#f59e0b", width=2.4),
-                marker=dict(color="#f59e0b", size=7),
+                marker_color="rgba(245, 158, 11, 0.80)",
                 text=[
-                    f"{v:.1f} ({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.1f}" if pd.notna(v) else "")
+                    f"<b>{v:.1f}</b><br><b>({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.1f}</b>" if pd.notna(v) else "")
                     for v, g in zip(net_debt_b, net_debt_yoy)
                 ],
-                textposition=nd_positions,
+                textposition="outside",
                 textfont=dict(color="#fbbf24", size=10),
+                cliponaxis=False,
                 customdata=[_fmt_growth_tag(g) for g in net_debt_yoy],
                 hovertemplate="<b>$%{y:.2f}B</b> (YoY %{customdata})<extra>Net Debt</extra>",
             ),
@@ -1496,11 +1521,12 @@ def render_level4_fundamentals(
             line=dict(color="#a855f7", width=2.2),
             marker=dict(color="#a855f7", size=6.5),
             text=[
-                f"{v:.1f}% ({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.1f}%" if pd.notna(v) else "")
+                f"<b>{v:.1f}% ({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.1f}%</b>" if pd.notna(v) else "")
                 for v, g in zip(debt_assets, da_yoy)
             ],
-            textposition="top center",
-            textfont=dict(color="#c084fc", size=10),
+            textposition="top left",
+            textfont=dict(color="#c084fc", size=10.5),
+            cliponaxis=False,
             customdata=[_fmt_growth_tag(g) for g in da_yoy],
             hovertemplate="<b>%{y:.1f}%</b> (YoY %{customdata})<extra>Gross Debt / Assets</extra>",
         ),
@@ -1517,11 +1543,12 @@ def render_level4_fundamentals(
             line=dict(color="#10b981", width=2.4),
             marker=dict(color="#10b981", size=6.5),
             text=[
-                f"{v:.2f}x ({_fmt_growth_tag(g, decimals=0)})" if (pd.notna(v) and g is not None) else (f"{v:.2f}x" if pd.notna(v) else "")
+                f"<b>{v:.2f}x ({_fmt_growth_tag(g, decimals=0)})</b>" if (pd.notna(v) and g is not None) else (f"<b>{v:.2f}x</b>" if pd.notna(v) else "")
                 for v, g in zip(net_debt_ebitda, nde_yoy)
             ],
-            textposition="bottom center",
-            textfont=dict(color="#34d399", size=10),
+            textposition="bottom right",
+            textfont=dict(color="#34d399", size=10.5),
+            cliponaxis=False,
             customdata=[_fmt_growth_tag(g) for g in nde_yoy],
             hovertemplate="<b>%{y:.2f}x</b> (YoY %{customdata})<extra>Net Debt / EBITDA</extra>",
         ),
@@ -1531,8 +1558,11 @@ def render_level4_fundamentals(
     )
     leverage_fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="rgba(148,163,184,0.45)", row=2, col=1)
     leverage_fig.update_layout(
-        height=580,
-        margin=dict(l=18, r=18, t=72, b=38),
+        height=600,
+        barmode="group",
+        bargap=0.22,
+        bargroupgap=0.06,
+        margin=dict(l=34, r=48, t=78, b=46),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         hovermode="x unified",
@@ -1584,5 +1614,5 @@ def render_level4_fundamentals(
     )
     st.plotly_chart(leverage_fig, use_container_width=True, config={"displaylogo": False})
     st.caption(
-        "Gross Debt / Assets 衡量总债务占总资产比重；Net Debt / EBITDA = (总债务 - 现金及短期投资) / EBITDA，负值表示净现金状态。标签括号为 YoY 变化，图例括号为近 5 年均值。"
+        "上半图并列柱状展示 Gross Debt（蓝柱）与 Net Debt（橙柱）及 YoY 增长；下半图 Gross Debt / Assets 置左上方、Net Debt / EBITDA 置右下方，负值表示净现金状态，图例括号为近 5 年均值。"
     )

@@ -161,6 +161,16 @@ def _history_range(history: pd.DataFrame, bank_history: pd.DataFrame, sector: st
     return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
 
 
+def _box_for_label(cx: float, width: float, lo: float = 1.0, hi: float = 155.0) -> tuple[float, float, float]:
+    """Clamp a centered label box of given width within [lo, hi] and return (left, right, center_x)."""
+    half = width / 2.0
+    if cx - half < lo:
+        cx = lo + half
+    elif cx + half > hi:
+        cx = hi - half
+    return cx - half, cx + half, cx
+
+
 def _range_cell(current, history_range, kind: str) -> str:
     if current is None or pd.isna(current):
         return '<div class="sf-cell-empty">—</div>'
@@ -179,78 +189,126 @@ def _range_cell(current, history_range, kind: str) -> str:
     scale_high = max(high, current)
     span = scale_high - scale_low
 
+    x_min, x_max = 10.0, 146.0
     if not np.isfinite(span) or span <= 1e-12:
-        x_low, x_high, x_avg, x_cur = 14.0, 122.0, 68.0, 68.0
+        x_low, x_high, x_avg, x_cur = 22.0, 134.0, 78.0, 78.0
     else:
-        x_low = 14.0 + 108.0 * (low - scale_low) / span
-        x_high = 14.0 + 108.0 * (high - scale_low) / span
-        x_avg = 14.0 + 108.0 * (avg - scale_low) / span
-        x_cur = 14.0 + 108.0 * (current - scale_low) / span
+        x_low = x_min + (x_max - x_min) * (low - scale_low) / span
+        x_high = x_min + (x_max - x_min) * (high - scale_low) / span
+        x_avg = x_min + (x_max - x_min) * (avg - scale_low) / span
+        x_cur = x_min + (x_max - x_min) * (current - scale_low) / span
 
     # Dashed extension line whenever current breaks below 5Y low or above 5Y high
     ext_line = ""
     pos_note = "位于5Y区间内"
     if current < low - 1e-12:
         ext_line = (
-            f'<line x1="{x_cur:.1f}" y1="11" x2="{x_low:.1f}" y2="11" '
+            f'<line x1="{x_cur:.1f}" y1="24" x2="{x_low:.1f}" y2="24" '
             'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "低于5Y最低"
     elif current > high + 1e-12:
         ext_line = (
-            f'<line x1="{x_high:.1f}" y1="11" x2="{x_cur:.1f}" y2="11" '
+            f'<line x1="{x_high:.1f}" y1="24" x2="{x_cur:.1f}" y2="24" '
             'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "高于5Y最高"
 
-    # Compact vs-5Y-avg badge beside current value
-    badge_html = ""
+    low_text, avg_text, high_text = (fmt_metric(v, kind) for v in (low, avg, high))
+
+    # Compact vs-5Y-avg deviation tag (shown cleanly in a subtle sub-row below the SVG)
+    sub_html = ""
     diff_tip = ""
     if np.isfinite(avg) and abs(avg) > 1e-6:
         if kind == "%":
             delta_pp = (current - avg) * 100.0
-            badge_txt = f"{delta_pp:+.1f}pp"
+            badge_txt = f"较均 {delta_pp:+.1f}pp"
             diff_tip = f"（较5Y均值 {delta_pp:+.1f}pp）"
         else:
             rel = current / abs(avg) - 1.0
-            badge_txt = f"{rel * 100.0:+.0f}%"
+            badge_txt = f"较均 {rel * 100.0:+.0f}%"
             diff_tip = f"（较5Y均值 {rel:+.1%}）"
         badge_cls = "sf-badge-out" if pos_note != "位于5Y区间内" else "sf-badge"
-        badge_html = f'<span class="{badge_cls}">{badge_txt}</span>'
+        sub_html = f'<div class="sf-sub-row"><span class="{badge_cls}">{badge_txt}</span></div>'
 
-    # Amber diamond centered at x_avg
-    diamond = f"{x_avg:.1f},6.4 {x_avg + 4.2:.1f},11.0 {x_avg:.1f},15.6 {x_avg - 4.2:.1f},11.0"
+    # Geometrically aligned SVG labels:
+    # - Top lane (y=11): current value directly above the blue dot (x_cur)
+    # - Bottom lane (y=41): low directly under x_low, high directly under x_high
+    # - Amber avg label: placed directly under x_avg if clear of low/high,
+    #   otherwise placed directly above x_avg if clear of current, otherwise shown in sub-row.
+    w_cur = len(current_text) * 6.4 + 4.0
+    w_low = len(low_text) * 5.2 + 3.0
+    w_high = len(high_text) * 5.2 + 3.0
+    w_avg = len(avg_text) * 5.4 + 3.0
+
+    cur_l, cur_r, cur_tx = _box_for_label(x_cur, w_cur)
+    low_l, low_r, low_tx = _box_for_label(x_low, w_low)
+    high_l, high_r, high_tx = _box_for_label(x_high, w_high)
+
+    # Prevent low/high overlap when [x_low..x_high] is extremely narrow
+    if low_r + 3.0 > high_l:
+        mid_lh = (x_low + x_high) / 2.0
+        low_tx = max(1.0 + w_low / 2.0, mid_lh - (w_low / 2.0 + 2.0))
+        high_tx = min(155.0 - w_high / 2.0, mid_lh + (w_high / 2.0 + 2.0))
+        low_l, low_r = low_tx - w_low / 2.0, low_tx + w_low / 2.0
+        high_l, high_r = high_tx - w_high / 2.0, high_tx + w_high / 2.0
+
+    avg_l, avg_r, avg_tx = _box_for_label(x_avg, w_avg)
+    avg_svg_text = ""
+    if avg_l >= low_r + 3.0 and avg_r <= high_l - 3.0:
+        # Fits cleanly on the bottom lane directly beneath the orange diamond
+        avg_svg_text = (
+            f'<text x="{avg_tx:.1f}" y="41" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
+        )
+    elif (avg_r <= cur_l - 5.0) or (avg_l >= cur_r + 5.0):
+        # Fits cleanly on the top lane directly above the orange diamond (zero collision with current!)
+        avg_svg_text = (
+            f'<text x="{avg_tx:.1f}" y="11" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
+        )
+    else:
+        # Both lanes near x_avg are occupied (e.g., current ≈ avg on a narrow bar); show avg cleanly in sub-row
+        sub_html = (
+            f'<div class="sf-sub-row">'
+            f'<span class="sf-avg-lbl">均 {avg_text}</span>'
+            + (f' <span class="{badge_cls}">{badge_txt}</span>' if diff_tip else "")
+            + '</div>'
+        )
+
+    diamond = f"{x_avg:.1f},19.4 {x_avg + 4.2:.1f},24.0 {x_avg:.1f},28.6 {x_avg - 4.2:.1f},24.0"
 
     svg = (
-        '<svg class="sf-range" viewBox="0 0 136 22" role="img" '
+        '<svg class="sf-range" viewBox="0 0 156 46" role="img" '
         'aria-label="Current value vs 5-year range">'
-        '<line x1="8" y1="11" x2="128" y2="11" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
+        # Top lane: bold blue current value directly above blue dot
+        f'<text x="{cur_tx:.1f}" y="11" text-anchor="middle" '
+        f'fill="var(--sf-cur)" font-size="10.8" font-weight="750">{current_text}</text>'
+        # Track rail, optional dashed out-of-range extension, solid 5Y range bar
+        '<line x1="6" y1="24" x2="150" y2="24" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
         f'{ext_line}'
-        f'<line x1="{x_low:.1f}" y1="11" x2="{x_high:.1f}" y2="11" stroke="var(--sf-rng-bar)" stroke-width="3.0" stroke-linecap="round"/>'
-        f'<line x1="{x_low:.1f}" y1="7" x2="{x_low:.1f}" y2="15" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<line x1="{x_high:.1f}" y1="7" x2="{x_high:.1f}" y2="15" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="24" x2="{x_high:.1f}" y2="24" stroke="var(--sf-rng-bar)" stroke-width="3.0" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="20" x2="{x_low:.1f}" y2="28" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<line x1="{x_high:.1f}" y1="20" x2="{x_high:.1f}" y2="28" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        # Orange 5Y avg diamond
         f'<polygon points="{diamond}" fill="var(--sf-avg)" stroke="var(--sf-halo)" stroke-width="0.9"/>'
-        f'<line x1="{x_cur:.1f}" y1="2.5" x2="{x_cur:.1f}" y2="19.5" stroke="var(--sf-cur)" stroke-width="1.8" stroke-linecap="round"/>'
-        f'<circle cx="{x_cur:.1f}" cy="11" r="3.6" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
+        # Sky-blue current marker
+        f'<line x1="{x_cur:.1f}" y1="15.5" x2="{x_cur:.1f}" y2="32.5" stroke="var(--sf-cur)" stroke-width="1.8" stroke-linecap="round"/>'
+        f'<circle cx="{x_cur:.1f}" cy="24" r="3.6" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
+        # Bottom lane: gray low & high directly aligned under x_low and x_high
+        f'<text x="{low_tx:.1f}" y="41" text-anchor="middle" '
+        f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{low_text}</text>'
+        f'<text x="{high_tx:.1f}" y="41" text-anchor="middle" '
+        f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{high_text}</text>'
+        f'{avg_svg_text}'
         '</svg>'
     )
 
-    low_text, avg_text, high_text = (fmt_metric(v, kind) for v in (low, avg, high))
     title = (
         f"当前现值: {current_text}{diff_tip} · {pos_note} | "
         f"5Y低: {low_text} | 5Y均: {avg_text} | 5Y高: {high_text} | 观测期数: {count}"
     )
-    return (
-        f'<div class="sf-cell" title="{title}">'
-        f'<div class="sf-head"><span class="sf-current">{current_text}</span>{badge_html}</div>'
-        f'{svg}'
-        f'<div class="sf-range-labels">'
-        f'<span>低 {low_text}</span>'
-        f'<span class="sf-avg-lbl">均 {avg_text}</span>'
-        f'<span>高 {high_text}</span>'
-        f'</div>'
-        '</div>'
-    )
+    return f'<div class="sf-cell" title="{title}">{svg}{sub_html}</div>'
 
 
 def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, bank_history: pd.DataFrame) -> None:
@@ -445,13 +503,13 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
       background:var(--sf-badge-out-bg);border:1px solid var(--sf-badge-out-border);
       padding:0 4px;border-radius:4px;font-variant-numeric:tabular-nums;
     }
-    .sf-range{display:block;width:100%;height:22px;overflow:visible}
-    .sf-range-labels{
-      display:flex;justify-content:space-between;gap:4px;margin-top:1px;
-      font-size:9px;line-height:1.25;color:var(--sf-lbl);
+    .sf-range{display:block;width:100%;height:46px;overflow:visible}
+    .sf-sub-row{
+      display:flex;align-items:center;justify-content:center;gap:5px;
+      margin-top:1px;font-size:9px;line-height:1.25;
       font-variant-numeric:tabular-nums;white-space:nowrap;
     }
-    .sf-avg-lbl{color:var(--sf-avg-lbl);font-weight:650}
+    .sf-avg-lbl{color:var(--sf-avg-lbl);font-weight:700}
     .sf-cell-empty{color:var(--sf-empty);font-size:12px}
     .sf-no-history{font-size:9.5px;color:var(--sf-lbl);margin-top:2px}
     </style>
@@ -459,10 +517,10 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
 
     legend_html = (
         '<div class="sf-legend-bar">'
-        '<span class="sf-legend-item"><span class="sf-dot-cur"></span><b style="color:var(--sf-cur)">蓝色数字 / 圆点</b> = 当前现值（旁注为较 5Y 均值偏离）</span>'
-        '<span class="sf-legend-item"><span class="sf-dot-avg"></span><b style="color:var(--sf-avg-lbl)">橙色菱形 / 均</b> = 5Y 均值</span>'
-        '<span class="sf-legend-item"><span class="sf-bar-rng"></span><span>灰色实线（低 ~ 高）= 过去 5 年完整财年区间</span></span>'
-        '<span class="sf-legend-item"><span class="sf-bar-ext"></span><span>蓝色虚线 = 当前值突破/低于 5Y 历史区间</span></span>'
+        '<span class="sf-legend-item"><span class="sf-dot-cur"></span><b style="color:var(--sf-cur)">蓝色圆点 & 正上方蓝字</b> = 当前现值</span>'
+        '<span class="sf-legend-item"><span class="sf-dot-avg"></span><b style="color:var(--sf-avg-lbl)">橙色菱形 & 橙字</b> = 5Y 均值</span>'
+        '<span class="sf-legend-item"><span class="sf-bar-rng"></span><span>灰色实线 & 两端正下方灰字 = 过去 5 年最低 ~ 最高</span></span>'
+        '<span class="sf-legend-item"><span class="sf-bar-ext"></span><span>蓝色虚线 = 当前值低于/高于 5Y 区间</span></span>'
         '</div>'
     )
 

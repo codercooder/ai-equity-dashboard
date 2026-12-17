@@ -764,35 +764,15 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
     ):
         mcap = current_shares * current_price
 
-    # Pull consensus forward valuation metrics safely from ticker.info
-    forward_net_income = np.nan
-    peg_ratio_i = np.nan
-    try:
-        info = obj.info or {}
-        f_pe = finite(info.get("forwardPE"))
-        f_eps = finite(info.get("forwardEps"))
-        if np.isfinite(mcap) and mcap > 0 and np.isfinite(f_pe) and 0.5 <= f_pe <= 500.0:
-            forward_net_income = mcap / f_pe
-        elif np.isfinite(f_eps) and np.isfinite(current_shares) and current_shares > 0:
-            cand_fni = f_eps * current_shares
-            if np.isfinite(mcap) and mcap > 0 and abs(cand_fni) <= 2.0 * mcap:
-                forward_net_income = cand_fni
-        raw_peg = finite(info.get("trailingPegRatio"))
-        if not np.isfinite(raw_peg):
-            raw_peg = finite(info.get("pegRatio"))
-        if np.isfinite(raw_peg) and 0.05 <= raw_peg <= 15.0:
-            peg_ratio_i = raw_peg
-    except Exception:
-        pass
-
     current = {
         "ticker": ticker,
         "sector": sector_name,
         "market_cap": mcap,
+        "shares": current_shares,
         "revenue": revenue,
         "net_income": net_income,
-        "forward_net_income": forward_net_income,
-        "peg_ratio": peg_ratio_i,
+        "forward_net_income": np.nan,
+        "peg_ratio": np.nan,
         "ebitda": ebitda,
         "ebit": ebit,
         "cfo": cfo,
@@ -1378,6 +1358,100 @@ def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
     return combined
 
 
+def _enrich_forward_metrics(current_rows: list[dict]) -> None:
+    """Phase 2: enrich current_rows with forward_net_income & peg_ratio via batched quotes.
+
+    Runs strictly AFTER statement extraction so crumb/quote endpoints can never
+    rate-limit or degrade Phase 1 financial statement coverage.
+    """
+    row_by_ticker = {str(r["ticker"]): r for r in current_rows if r.get("ticker")}
+    tickers = list(row_by_ticker.keys())
+    if not tickers:
+        return
+
+    def _apply_quote(r: dict, f_pe, f_eps, raw_peg) -> bool:
+        mcap = finite(r.get("market_cap"))
+        shares = finite(r.get("shares"))
+        updated = False
+        f_pe = finite(f_pe)
+        f_eps = finite(f_eps)
+        if np.isfinite(mcap) and mcap > 0 and np.isfinite(f_pe) and 0.5 <= f_pe <= 500.0:
+            r["forward_net_income"] = mcap / f_pe
+            updated = True
+        elif np.isfinite(f_eps) and np.isfinite(shares) and shares > 0:
+            cand_fni = f_eps * shares
+            if np.isfinite(mcap) and mcap > 0 and abs(cand_fni) <= 2.0 * mcap:
+                r["forward_net_income"] = cand_fni
+                updated = True
+        raw_peg = finite(raw_peg)
+        if np.isfinite(raw_peg) and 0.05 <= raw_peg <= 15.0:
+            r["peg_ratio"] = raw_peg
+        return updated
+
+    # Step 2a: Yahoo v7 batch quote (~11 requests total for all 503 S&P 500 stocks)
+    batch_hits = 0
+    try:
+        from yfinance.data import YfData
+
+        yf_data = YfData()
+        for i in range(0, len(tickers), 50):
+            chunk = tickers[i : i + 50]
+            try:
+                raw = yf_data.get_raw_json(
+                    "https://query1.finance.yahoo.com/v7/finance/quote",
+                    params={"symbols": ",".join(chunk)},
+                )
+                results = (raw or {}).get("quoteResponse", {}).get("result", []) or []
+                for q in results:
+                    sym = str(q.get("symbol") or "").upper()
+                    if sym in row_by_ticker:
+                        if _apply_quote(
+                            row_by_ticker[sym],
+                            q.get("forwardPE"),
+                            q.get("epsForward"),
+                            q.get("pegRatio"),
+                        ):
+                            batch_hits += 1
+            except Exception as exc:
+                print(f"WARN forward batch {i // 50 + 1}: {exc}")
+            time.sleep(0.25)
+    except Exception as exc:
+        print(f"WARN forward batch init: {exc}")
+
+    print(f"Phase 2 batch forward quotes matched: {batch_hits}/{len(tickers)}")
+    if batch_hits >= int(0.60 * len(tickers)):
+        return
+
+    # Step 2b: Polite low-rate fallback for largest-cap missing tickers (with circuit breaker)
+    missing = [
+        r for r in current_rows
+        if not np.isfinite(finite(r.get("forward_net_income")))
+        and np.isfinite(finite(r.get("market_cap")))
+        and finite(r.get("market_cap")) > 0
+    ]
+    missing.sort(key=lambda r: finite(r.get("market_cap")), reverse=True)
+    fallback_hits = 0
+    consecutive_errors = 0
+    for r in missing[:160]:
+        try:
+            info = yf.Ticker(str(r["ticker"])).info or {}
+            raw_peg = info.get("trailingPegRatio")
+            if raw_peg is None:
+                raw_peg = info.get("pegRatio")
+            if _apply_quote(r, info.get("forwardPE"), info.get("forwardEps"), raw_peg):
+                fallback_hits += 1
+                consecutive_errors = 0
+            else:
+                consecutive_errors += 1
+        except Exception:
+            consecutive_errors += 1
+        if consecutive_errors >= 8:
+            print("WARN Phase 2 fallback circuit-breaker triggered after 8 consecutive misses")
+            break
+        time.sleep(0.30)
+    print(f"Phase 2 fallback forward quotes matched: {fallback_hits}")
+
+
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1399,6 +1473,7 @@ def main():
     sector_map = dict(
         zip(constituents["ticker"], constituents["sector"])
     )
+    wiki_sector_counts = constituents["sector"].value_counts().to_dict()
 
     company_results = []
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -1433,6 +1508,9 @@ def main():
         for h in r["history"]
     ]
 
+    # Phase 2: enrich forward multiples AFTER all statements succeed
+    _enrich_forward_metrics(current_rows)
+
     sector_cap_maps: dict[str, dict[str, float]] = {}
     sector_total_caps: dict[str, float] = {}
     sector_counts: dict[str, int] = {}
@@ -1445,7 +1523,7 @@ def main():
         }
         sector_cap_maps[sector_name] = cap_map
         sector_total_caps[sector_name] = float(sum(cap_map.values()))
-        sector_counts[sector_name] = len(cur_members)
+        sector_counts[sector_name] = int(wiki_sector_counts.get(sector_name, len(cur_members)))
 
     annual_out = []
     excluded_years: dict[str, list[dict]] = {}
@@ -1560,8 +1638,9 @@ def main():
             tnx_yield=tnx_latest,
         )
         cur_cov = finite(cur.get("coverage_pct"))
+        cur_const_cov = finite(cur.get("constituent_coverage_pct"))
         if (
-            (not np.isfinite(cur_cov) or cur_cov < 0.50)
+            (not np.isfinite(cur_cov) or cur_cov < 0.50 or not np.isfinite(cur_const_cov) or cur_const_cov < 0.70)
             and not existing_summary.empty
             and "sector" in existing_summary.columns
         ):
@@ -1571,7 +1650,10 @@ def main():
             if not prev_sec.empty:
                 summary_rows.append(prev_sec.iloc[0].to_dict())
                 preserved_sectors.append(sector_name)
-                print(f"WARN {sector_name}: low current coverage ({cur_cov}); preserved prior snapshot")
+                print(
+                    f"WARN {sector_name}: low current coverage "
+                    f"(weight={cur_cov}, constituents={cur_const_cov}); preserved prior snapshot"
+                )
                 continue
 
         h = (

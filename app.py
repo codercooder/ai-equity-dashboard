@@ -337,7 +337,7 @@ eod_line = (
 page_l, page_r = st.columns([3, 2])
 with page_l:
     st.title("AI Equity Dashboard")
-    st.caption("市场概览 · 15个AI产业链板块 · Breadth/Heatmap · 个股相对表现与估值 · 最新公司新闻")
+    st.caption("市场概览与宏观利率/VIX联动 · 15个AI产业链板块 · 涨幅拆解与个股深度估值 · 最新公司新闻 · S&P 500 11板块基本面")
 with page_r:
     st.markdown(
         f"**{status_color} Market Status: {state.label}**  \n"

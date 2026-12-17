@@ -31,10 +31,10 @@ SECTOR_ORDER = [
 
 MATRIX_METRIC_GROUPS = [
     ("估值", [
-        ("P/E (TTM)", "pe_ttm", "x", "standard"),
-        ("Forward P/E", "forward_pe", "x", "standard"),
-        ("PEG", "peg_ratio", "x", "standard"),
-        ("ERP (vs 10Y)", "erp_10y", "%", "standard"),
+        ("P/E (TTM)", "pe_ttm", "x", "all"),
+        ("Forward P/E", "forward_pe", "x", "all"),
+        ("PEG", "peg_ratio", "x", "all"),
+        ("ERP (vs 10Y)", "erp_10y", "%", "all"),
         ("EV / Sales", "ev_sales", "x", "standard"),
         ("EV / EBIT", "ev_ebit", "x", "standard"),
         ("EV / EBITDA", "ev_ebitda", "x", "standard"),
@@ -76,8 +76,16 @@ MATRIX_METRIC_GROUPS = [
 ]
 
 
+def _data_stamp() -> tuple[int, ...]:
+    """Return mtime_ns tuple of local data files so Streamlit cache auto-invalidates on CSV updates."""
+    return tuple(
+        p.stat().st_mtime_ns if p.exists() else 0
+        for p in (SUMMARY_PATH, HISTORY_PATH, SNAPSHOTS_PATH, BANK_HISTORY_PATH, META_PATH)
+    )
+
+
 @st.cache_data(ttl=300, show_spinner=False)
-def load_data():
+def _load_data_cached(_stamp: tuple[int, ...]):
     if not SUMMARY_PATH.exists():
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}
     summary = pd.read_csv(SUMMARY_PATH)
@@ -91,6 +99,10 @@ def load_data():
         except Exception:
             meta = {}
     return summary, history, bank_history, snapshots, meta
+
+
+def load_data():
+    return _load_data_cached(_data_stamp())
 
 
 def _detect_theme_class() -> str:
@@ -641,7 +653,7 @@ def render_fundamentals_matrix(
                 if field in {"forward_pe", "peg_ratio"}:
                     fwd_g = pd.to_numeric(pd.Series([row.get("forward_eps_growth")]), errors="coerce").iloc[0]
                     if pd.notna(fwd_g) and np.isfinite(float(fwd_g)):
-                        extra_tip = f" · 隐含1Y盈利增速: {float(fwd_g):+.1%}"
+                        extra_tip = f" · FY1→FY2 一致预期增速: {float(fwd_g):+.1%}"
                 elif field == "erp_10y" and tnx_10y is not None and np.isfinite(tnx_10y):
                     extra_tip = f" · 基准10Y美债: {tnx_10y:.2%}"
                 parts.append(f"<td>{_range_cell(current, hist_range, kind, extra_tip=extra_tip)}</td>")
@@ -705,7 +717,7 @@ def render_sector_fundamentals() -> None:
     bank_matched = bank_reg.get("matched_count", 0)
     bank_candidates = bank_reg.get("candidate_count", 0)
     st.caption(
-        f"悬停任意单元格可查看精确现值、较 5Y 均值偏离度、隐含增速、历史低/均/高及观测期数。"
+        f"悬停任意单元格可查看精确现值、较 5Y 均值偏离度、FY1→FY2 一致预期增速、历史低/均/高及观测期数。"
         f"Forward P/E 与 PEG 的历史区间随定期快照自动沉淀；"
         f"Financials 的 NIM / NPL / CET1 来自 FDIC BankFind Suite（覆盖 {bank_matched}/{bank_candidates}，最新监管期 {bank_date}）；"
         f"Real Estate 的 FFO 为公开财报推导 proxy。"
@@ -717,7 +729,7 @@ def render_sector_fundamentals() -> None:
     - **数据源**：{source_note}。
     - **Universe**：当前 S&P 500 成分股及其 GICS Sector；历史部分为 current-constituent backcast，存在 survivorship bias。
     - **完整财年门控**：年度历史与 5Y 区间仅纳入市值权重覆盖 ≥ 70% 且成分股覆盖 ≥ 50% 的完整财年，自动剔除尚未出完年报的半年度/少数非自然年样本。
-    - **P/E (TTM) / Forward P/E / PEG**：P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时回退至 Forward P/E ÷ 隐含 1Y 盈利增速(%)。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累。
+    - **P/E (TTM) / Forward P/E / PEG**：覆盖全部 11 个板块。P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时采用同口径 **Forward P/E ÷ Non-GAAP FY1→FY2 一致预期盈利增速(%)**（负增长板块留空）。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累。
     - **ERP (vs 10Y)**：股权风险溢价 = 盈利收益率 `(1 / P/E TTM)` − 10 年期美债收益率（`^TNX`）；5Y 历史区间对应各财年年末 10Y 美债利率。
     - **EV / Sales、EV / EBIT、EV / EBITDA、EV / FCF**：EV = Market Cap + Total Debt - Cash；FCF = Operating Cash Flow - Capex（Capex 按现金流出绝对值处理）。
     - **ROIC**：NOPAT / Invested Capital（Total Debt + Equity - Cash 口径）。

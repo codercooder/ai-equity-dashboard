@@ -161,7 +161,7 @@ def _history_range(history: pd.DataFrame, bank_history: pd.DataFrame, sector: st
     return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
 
 
-def _box_for_label(cx: float, width: float, lo: float = 1.0, hi: float = 155.0) -> tuple[float, float, float]:
+def _box_for_label(cx: float, width: float, lo: float = 1.0, hi: float = 163.0) -> tuple[float, float, float]:
     """Clamp a centered label box of given width within [lo, hi] and return (left, right, center_x)."""
     half = width / 2.0
     if cx - half < lo:
@@ -189,9 +189,9 @@ def _range_cell(current, history_range, kind: str) -> str:
     scale_high = max(high, current)
     span = scale_high - scale_low
 
-    x_min, x_max = 10.0, 146.0
+    x_min, x_max = 10.0, 154.0
     if not np.isfinite(span) or span <= 1e-12:
-        x_low, x_high, x_avg, x_cur = 22.0, 134.0, 78.0, 78.0
+        x_low, x_high, x_avg, x_cur = 24.0, 140.0, 82.0, 82.0
     else:
         x_low = x_min + (x_max - x_min) * (low - scale_low) / span
         x_high = x_min + (x_max - x_min) * (high - scale_low) / span
@@ -203,14 +203,14 @@ def _range_cell(current, history_range, kind: str) -> str:
     pos_note = "位于5Y区间内"
     if current < low - 1e-12:
         ext_line = (
-            f'<line x1="{x_cur:.1f}" y1="24" x2="{x_low:.1f}" y2="24" '
-            'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
+            f'<line x1="{x_cur:.1f}" y1="26" x2="{x_low:.1f}" y2="26" '
+            'stroke="var(--sf-cur)" stroke-width="1.7" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "低于5Y最低"
     elif current > high + 1e-12:
         ext_line = (
-            f'<line x1="{x_high:.1f}" y1="24" x2="{x_cur:.1f}" y2="24" '
-            'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
+            f'<line x1="{x_high:.1f}" y1="26" x2="{x_cur:.1f}" y2="26" '
+            'stroke="var(--sf-cur)" stroke-width="1.7" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "高于5Y最高"
 
@@ -231,30 +231,30 @@ def _range_cell(current, history_range, kind: str) -> str:
         badge_cls = "sf-badge-out" if pos_note != "位于5Y区间内" else "sf-badge"
         sub_html = f'<div class="sf-sub-row"><span class="{badge_cls}">{badge_txt}</span></div>'
 
-    # Geometrically aligned SVG labels:
+    # Geometrically aligned SVG labels (larger, high-legibility font sizes):
     # - Current (top lane): flush start/end near edges, centered over x_cur in middle
     # - Low (bottom lane): flush start near left edge, centered directly at x_low otherwise
     # - High (bottom lane): always right-aligned (text-anchor="end") directly to x_high
     # - Avg (amber): centered directly at x_avg (bottom lane if clear of low/high, else top lane above x_avg)
-    w_cur = len(current_text) * 6.0 + 3.0
-    w_low = len(low_text) * 4.8 + 2.5
-    w_high = len(high_text) * 4.8 + 2.5
-    w_avg = len(avg_text) * 5.0 + 2.5
+    w_cur = len(current_text) * 7.1 + 4.0
+    w_low = len(low_text) * 6.0 + 3.0
+    w_high = len(high_text) * 6.0 + 3.0
+    w_avg = len(avg_text) * 6.2 + 3.0
 
-    if x_cur <= 26.0:
+    if x_cur <= 28.0:
         cur_anchor = "start"
         cur_tx = max(2.0, x_cur - 3.0)
         cur_l, cur_r = cur_tx, cur_tx + w_cur
-    elif x_cur >= 130.0:
+    elif x_cur >= 136.0:
         cur_anchor = "end"
-        cur_tx = min(154.0, x_cur + 3.0)
+        cur_tx = min(162.0, x_cur + 3.0)
         cur_l, cur_r = cur_tx - w_cur, cur_tx
     else:
         cur_anchor = "middle"
         cur_l, cur_r, cur_tx = _box_for_label(x_cur, w_cur)
 
     # Low label anchored tightly to x_low
-    if x_low <= 24.0:
+    if x_low <= 26.0:
         low_anchor = "start"
         low_tx = max(2.0, x_low - 2.0)
         low_l, low_r = low_tx, low_tx + w_low
@@ -264,27 +264,35 @@ def _range_cell(current, history_range, kind: str) -> str:
 
     # High label always right-aligned to x_high
     high_anchor = "end"
-    high_tx = min(154.0, max(2.0 + w_high, x_high + 2.0))
+    high_tx = min(162.0, max(2.0 + w_high, x_high + 2.0))
     high_l, high_r = high_tx - w_high, high_tx
 
-    # If [x_low..x_high] is super tight, keep low snugly to the left of high without overlap
+    # If [x_low..x_high] is super tight, resolve cleanly without ever overlapping
     if low_r + 3.0 > high_l:
-        low_anchor = "end"
-        low_tx = max(2.0 + w_low, high_l - 3.0)
-        low_l, low_r = low_tx - w_low, low_tx
+        if high_l - 3.0 - w_low >= 2.0:
+            low_anchor = "end"
+            low_tx = high_l - 3.0
+            low_l, low_r = low_tx - w_low, low_tx
+        else:
+            low_anchor = "start"
+            low_tx = 2.0
+            low_l, low_r = low_tx, low_tx + w_low
+            high_anchor = "start"
+            high_tx = min(162.0 - w_high, low_r + 3.5)
+            high_l, high_r = high_tx, high_tx + w_high
 
     # Avg label tightly centered at x_avg (bottom lane first, top lane if bottom is tight)
     avg_l, avg_r, avg_tx = _box_for_label(x_avg, w_avg)
     avg_svg_text = ""
     if avg_l >= low_r + 2.5 and avg_r <= high_l - 2.5:
         avg_svg_text = (
-            f'<text x="{avg_tx:.1f}" y="41" text-anchor="middle" '
-            f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
+            f'<text x="{avg_tx:.1f}" y="46" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="10.8" font-weight="750">{avg_text}</text>'
         )
     elif (avg_r <= cur_l - 4.0) or (avg_l >= cur_r + 4.0):
         avg_svg_text = (
-            f'<text x="{avg_tx:.1f}" y="11" text-anchor="middle" '
-            f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
+            f'<text x="{avg_tx:.1f}" y="12" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="10.8" font-weight="750">{avg_text}</text>'
         )
     else:
         sub_html = (
@@ -294,30 +302,30 @@ def _range_cell(current, history_range, kind: str) -> str:
             + '</div>'
         )
 
-    diamond = f"{x_avg:.1f},19.4 {x_avg + 4.2:.1f},24.0 {x_avg:.1f},28.6 {x_avg - 4.2:.1f},24.0"
+    diamond = f"{x_avg:.1f},21.2 {x_avg + 4.4:.1f},26.0 {x_avg:.1f},30.8 {x_avg - 4.4:.1f},26.0"
 
     svg = (
-        '<svg class="sf-range" viewBox="0 0 156 46" role="img" '
+        '<svg class="sf-range" viewBox="0 0 164 52" role="img" '
         'aria-label="Current value vs 5-year range">'
         # Top lane: bold blue current value directly above blue dot
-        f'<text x="{cur_tx:.1f}" y="11" text-anchor="{cur_anchor}" '
-        f'fill="var(--sf-cur)" font-size="10.8" font-weight="750">{current_text}</text>'
+        f'<text x="{cur_tx:.1f}" y="12" text-anchor="{cur_anchor}" '
+        f'fill="var(--sf-cur)" font-size="12.5" font-weight="800">{current_text}</text>'
         # Track rail, optional dashed out-of-range extension, solid 5Y range bar
-        '<line x1="6" y1="24" x2="150" y2="24" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="6" y1="26" x2="158" y2="26" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
         f'{ext_line}'
-        f'<line x1="{x_low:.1f}" y1="24" x2="{x_high:.1f}" y2="24" stroke="var(--sf-rng-bar)" stroke-width="3.0" stroke-linecap="round"/>'
-        f'<line x1="{x_low:.1f}" y1="20" x2="{x_low:.1f}" y2="28" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<line x1="{x_high:.1f}" y1="20" x2="{x_high:.1f}" y2="28" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="26" x2="{x_high:.1f}" y2="26" stroke="var(--sf-rng-bar)" stroke-width="3.2" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="21.5" x2="{x_low:.1f}" y2="30.5" stroke="var(--sf-rng-tick)" stroke-width="1.7" stroke-linecap="round"/>'
+        f'<line x1="{x_high:.1f}" y1="21.5" x2="{x_high:.1f}" y2="30.5" stroke="var(--sf-rng-tick)" stroke-width="1.7" stroke-linecap="round"/>'
         # Orange 5Y avg diamond
         f'<polygon points="{diamond}" fill="var(--sf-avg)" stroke="var(--sf-halo)" stroke-width="0.9"/>'
         # Sky-blue current marker
-        f'<line x1="{x_cur:.1f}" y1="15.5" x2="{x_cur:.1f}" y2="32.5" stroke="var(--sf-cur)" stroke-width="1.8" stroke-linecap="round"/>'
-        f'<circle cx="{x_cur:.1f}" cy="24" r="3.6" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
+        f'<line x1="{x_cur:.1f}" y1="17" x2="{x_cur:.1f}" y2="35" stroke="var(--sf-cur)" stroke-width="1.9" stroke-linecap="round"/>'
+        f'<circle cx="{x_cur:.1f}" cy="26" r="3.8" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
         # Bottom lane: low snugly at x_low, high right-aligned to x_high
-        f'<text x="{low_tx:.1f}" y="41" text-anchor="{low_anchor}" '
-        f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{low_text}</text>'
-        f'<text x="{high_tx:.1f}" y="41" text-anchor="{high_anchor}" '
-        f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{high_text}</text>'
+        f'<text x="{low_tx:.1f}" y="46" text-anchor="{low_anchor}" '
+        f'fill="var(--sf-lbl)" font-size="10.6" font-weight="650">{low_text}</text>'
+        f'<text x="{high_tx:.1f}" y="46" text-anchor="{high_anchor}" '
+        f'fill="var(--sf-lbl)" font-size="10.6" font-weight="650">{high_text}</text>'
         f'{avg_svg_text}'
         '</svg>'
     )
@@ -469,7 +477,7 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
     }
     table.sf-matrix{
       border-collapse:separate;border-spacing:0;width:100%;
-      min-width:1720px;font-size:12px;color:var(--sf-metric-fg);background:var(--sf-surface);
+      min-width:1860px;font-size:12px;color:var(--sf-metric-fg);background:var(--sf-surface);
     }
     .sf-matrix th,.sf-matrix td{
       padding:9px 8px;
@@ -480,8 +488,8 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
     .sf-matrix thead th{
       position:sticky;top:0;z-index:2;
       background:var(--sf-hdr-bg);color:var(--sf-hdr-fg);
-      font-weight:700;font-size:12px;line-height:1.3;
-      padding:11px 8px;min-width:144px;
+      font-weight:700;font-size:12.5px;line-height:1.3;
+      padding:11px 8px;min-width:154px;
       border-bottom:1px solid var(--sf-hdr-border);
     }
     .sf-matrix th.sf-metric{
@@ -503,28 +511,28 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
 
     .sf-matrix tr.sf-group td{
       background:var(--sf-group-bg);
-      color:var(--sf-group-fg);font-weight:700;font-size:12px;letter-spacing:0.03em;
+      color:var(--sf-group-fg);font-weight:700;font-size:12.5px;letter-spacing:0.03em;
       text-align:left;padding:8px 14px;
       border-left:3px solid var(--sf-group-accent);
       border-bottom:1px solid var(--sf-group-border);
     }
-    .sf-cell{min-width:128px;padding:1px 2px}
+    .sf-cell{min-width:140px;padding:1px 2px}
     .sf-head{display:flex;align-items:baseline;justify-content:center;gap:5px;margin-bottom:2px}
-    .sf-current{font-size:13px;font-weight:750;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
+    .sf-current{font-size:13.5px;font-weight:750;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
     .sf-badge{
-      font-size:9.5px;font-weight:650;color:var(--sf-badge-fg);
-      background:var(--sf-badge-bg);padding:0 4px;border-radius:4px;
+      font-size:10px;font-weight:650;color:var(--sf-badge-fg);
+      background:var(--sf-badge-bg);padding:0 5px;border-radius:4px;
       font-variant-numeric:tabular-nums;
     }
     .sf-badge-out{
-      font-size:9.5px;font-weight:700;color:var(--sf-badge-out-fg);
+      font-size:10px;font-weight:700;color:var(--sf-badge-out-fg);
       background:var(--sf-badge-out-bg);border:1px solid var(--sf-badge-out-border);
-      padding:0 4px;border-radius:4px;font-variant-numeric:tabular-nums;
+      padding:0 5px;border-radius:4px;font-variant-numeric:tabular-nums;
     }
-    .sf-range{display:block;width:100%;height:46px;overflow:visible}
+    .sf-range{display:block;width:100%;height:54px;overflow:visible}
     .sf-sub-row{
       display:flex;align-items:center;justify-content:center;gap:5px;
-      margin-top:1px;font-size:9px;line-height:1.25;
+      margin-top:2px;font-size:10px;line-height:1.25;
       font-variant-numeric:tabular-nums;white-space:nowrap;
     }
     .sf-avg-lbl{color:var(--sf-avg-lbl);font-weight:700}

@@ -1443,36 +1443,66 @@ def _enrich_forward_metrics(current_rows: list[dict]) -> None:
         from yfinance.data import YfData
 
         yf_data = YfData()
+        hosts = [
+            "https://query1.finance.yahoo.com/v7/finance/quote",
+            "https://query2.finance.yahoo.com/v7/finance/quote",
+        ]
+        # Warm up cookie/crumb once with gentle retry before batching
+        for attempt in range(3):
+            try:
+                _ = yf_data.get_raw_json(hosts[attempt % 2], params={"symbols": "AAPL"})
+                break
+            except Exception as exc:
+                print(f"WARN forward warmup attempt {attempt + 1}: {exc}")
+                for attr in ("_crumb", "_cookie"):
+                    if hasattr(yf_data, attr):
+                        try:
+                            setattr(yf_data, attr, None)
+                        except Exception:
+                            pass
+                time.sleep(2.5 * (attempt + 1))
+
         for i in range(0, len(tickers), 50):
             chunk = tickers[i : i + 50]
-            try:
-                raw = yf_data.get_raw_json(
-                    "https://query1.finance.yahoo.com/v7/finance/quote",
-                    params={"symbols": ",".join(chunk)},
-                )
-                results = (raw or {}).get("quoteResponse", {}).get("result", []) or []
-                for q in results:
-                    sym = str(q.get("symbol") or "").upper()
-                    if sym in row_by_ticker:
-                        row_ref = row_by_ticker[sym]
-                        if _apply_quote(
-                            row_ref,
-                            q.get("forwardPE"),
-                            q.get("epsForward"),
-                            q.get("pegRatio"),
-                            fy1_pe=q.get("priceEpsCurrentYear"),
-                            fy1_eps=q.get("epsCurrentYear"),
-                            trail_pe=q.get("trailingPE"),
-                        ):
-                            batch_hits += 1
-                            if row_ref.get("sector") == "Information Technology":
-                                m_i = finite(row_ref.get("market_cap"))
-                                f_i = finite(row_ref.get("forward_net_income"))
-                                if np.isfinite(m_i) and np.isfinite(f_i) and f_i > 0:
-                                    it_fwd_samples.append((m_i / f_i, sym, m_i / 1e9))
-            except Exception as exc:
-                print(f"WARN forward batch {i // 50 + 1}: {exc}")
-            time.sleep(0.25)
+            raw = None
+            for attempt in range(2):
+                url = hosts[(i // 50 + attempt) % 2]
+                try:
+                    raw = yf_data.get_raw_json(url, params={"symbols": ",".join(chunk)})
+                    if raw:
+                        break
+                except Exception as exc:
+                    if attempt == 0:
+                        for attr in ("_crumb", "_cookie"):
+                            if hasattr(yf_data, attr):
+                                try:
+                                    setattr(yf_data, attr, None)
+                                except Exception:
+                                    pass
+                        time.sleep(2.0)
+                    else:
+                        print(f"WARN forward batch {i // 50 + 1}: {exc}")
+            results = (raw or {}).get("quoteResponse", {}).get("result", []) or []
+            for q in results:
+                sym = str(q.get("symbol") or "").upper()
+                if sym in row_by_ticker:
+                    row_ref = row_by_ticker[sym]
+                    if _apply_quote(
+                        row_ref,
+                        q.get("forwardPE"),
+                        q.get("epsForward"),
+                        q.get("pegRatio"),
+                        fy1_pe=q.get("priceEpsCurrentYear"),
+                        fy1_eps=q.get("epsCurrentYear"),
+                        trail_pe=q.get("trailingPE"),
+                    ):
+                        batch_hits += 1
+                        if row_ref.get("sector") == "Information Technology":
+                            m_i = finite(row_ref.get("market_cap"))
+                            f_i = finite(row_ref.get("forward_net_income"))
+                            if np.isfinite(m_i) and np.isfinite(f_i) and f_i > 0:
+                                it_fwd_samples.append((m_i / f_i, sym, m_i / 1e9))
+            time.sleep(0.35)
     except Exception as exc:
         print(f"WARN forward batch init: {exc}")
 
@@ -1725,6 +1755,21 @@ def main():
                     f"(weight={cur_cov}, constituents={cur_const_cov}); preserved prior snapshot"
                 )
                 continue
+
+        # Preserve prior forward multiples if Phase 2 was transiently rate-limited
+        if (
+            not np.isfinite(finite(cur.get("forward_pe")))
+            and not existing_summary.empty
+            and "sector" in existing_summary.columns
+        ):
+            prev_sec = existing_summary.loc[
+                existing_summary["sector"].astype(str) == sector_name
+            ]
+            if not prev_sec.empty:
+                prev_row = prev_sec.iloc[0]
+                for f_col in ("forward_pe", "peg_ratio", "forward_eps_growth"):
+                    if not np.isfinite(finite(cur.get(f_col))) and np.isfinite(finite(prev_row.get(f_col))):
+                        cur[f_col] = finite(prev_row.get(f_col))
 
         h = (
             hist_df.loc[hist_df["sector"] == sector_name]

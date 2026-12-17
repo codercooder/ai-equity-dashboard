@@ -1,6 +1,6 @@
 {
   "as_of": "2026-12-17",
-  "generated_at_utc": "2026-12-17T16:23:22.899488+00:00",
+  "generated_at_utc": "2026-12-17T16:28:01.659044+00:00",
   "tnx_10y_yield": 0.04971,
   "source": "S&P 500 constituents from Wikipedia; company financial statements, consensus forward multiples, market cap and prices from Yahoo Finance via yfinance; 10Y Treasury yield (^TNX) for ERP; bank regulatory ratios from the FDIC BankFind Suite API",
   "universe_method": "Current S&P 500 constituents backcast to their complete annual financial history",
@@ -14,13 +14,13 @@
       {
         "year": 2026,
         "core_constituents": 36,
-        "weight_coverage": 0.719,
+        "weight_coverage": 0.7188,
         "constituent_coverage": 0.4737
       },
       {
         "year": 2022,
         "core_constituents": 39,
-        "weight_coverage": 0.2799,
+        "weight_coverage": 0.2801,
         "constituent_coverage": 0.5132
       },
       {
@@ -48,7 +48,7 @@
       {
         "year": 2026,
         "core_constituents": 16,
-        "weight_coverage": 0.1568,
+        "weight_coverage": 0.1566,
         "constituent_coverage": 0.3333
       },
       {
@@ -62,7 +62,7 @@
       {
         "year": 2026,
         "core_constituents": 16,
-        "weight_coverage": 0.5901,
+        "weight_coverage": 0.59,
         "constituent_coverage": 0.4848
       },
       {
@@ -82,7 +82,7 @@
       {
         "year": 2026,
         "core_constituents": 6,
-        "weight_coverage": 0.0602,
+        "weight_coverage": 0.0601,
         "constituent_coverage": 0.1017
       },
       {
@@ -96,7 +96,7 @@
       {
         "year": 2026,
         "core_constituents": 12,
-        "weight_coverage": 0.1489,
+        "weight_coverage": 0.1488,
         "constituent_coverage": 0.1446
       },
       {

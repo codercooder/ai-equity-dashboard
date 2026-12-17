@@ -20,6 +20,7 @@ HISTORY_PATH = DATA_DIR / "sp500_sector_fundamentals_history.csv"
 SNAPSHOTS_PATH = DATA_DIR / "sp500_sector_fundamentals_snapshots.csv"
 BANK_HISTORY_PATH = DATA_DIR / "financials_bank_regulatory_history.csv"
 META_PATH = DATA_DIR / "sp500_sector_fundamentals_meta.json"
+BENCHMARKS_PATH = DATA_DIR / "market_benchmarks_eod.csv.gz"
 
 MIN_HISTORY_WEIGHT_COVERAGE = 0.70
 MIN_HISTORY_CONSTITUENT_COVERAGE = 0.50
@@ -121,6 +122,16 @@ ALIASES = {
     "interest_expense": ["InterestExpense", "InterestExpenseNonOperating"],
     "invested": ["InvestedCapital"],
     "shares": ["OrdinarySharesNumber", "ShareIssued"],
+    "repurchase": [
+        "RepurchaseOfCapitalStock",
+        "CommonStockPayments",
+    ],
+    "issuance": [
+        "IssuanceOfCapitalStock",
+        "CommonStockIssuance",
+        "ProceedsFromIssuanceOfCommonStock",
+    ],
+    "net_stock_issuance": ["NetCommonStockIssuance"],
 }
 
 
@@ -137,6 +148,55 @@ def safe_div(a, b):
     if not np.isfinite(a) or not np.isfinite(b) or b == 0:
         return np.nan
     return a / b
+
+
+def _compute_net_buyback(repurchase_raw, issuance_raw, net_common_raw):
+    """Compute net stock buyback cash outflow (>0 = net buyback, <0 = net dilution)."""
+    rep_f = finite(repurchase_raw)
+    iss_f = finite(issuance_raw)
+    net_f = finite(net_common_raw)
+    if np.isfinite(rep_f) or np.isfinite(iss_f):
+        rep_out = abs(rep_f) if np.isfinite(rep_f) else 0.0
+        iss_in = max(0.0, iss_f) if np.isfinite(iss_f) else 0.0
+        return rep_out - iss_in
+    if np.isfinite(net_f):
+        return -net_f
+    return np.nan
+
+
+def _load_tnx_yields(prices: pd.DataFrame) -> tuple[float, dict[int, float]]:
+    """Return (latest_10y_decimal, {year: year_end_10y_decimal}) from local benchmarks + fresh ^TNX."""
+    series_list = []
+    if BENCHMARKS_PATH.exists():
+        try:
+            bm = pd.read_csv(BENCHMARKS_PATH, usecols=["Date", "^TNX"])
+            bm["Date"] = pd.to_datetime(bm["Date"], errors="coerce")
+            bm["^TNX"] = pd.to_numeric(bm["^TNX"], errors="coerce")
+            bm = bm.dropna(subset=["Date", "^TNX"]).set_index("Date")["^TNX"]
+            if not bm.empty:
+                series_list.append(bm)
+        except Exception:
+            pass
+    if isinstance(prices, pd.DataFrame) and "^TNX" in prices.columns:
+        px_tnx = pd.to_numeric(prices["^TNX"], errors="coerce").dropna()
+        if not px_tnx.empty:
+            series_list.append(px_tnx)
+
+    if not series_list:
+        return np.nan, {}
+
+    combined = pd.concat(series_list).sort_index()
+    combined = combined[~combined.index.duplicated(keep="last")]
+    combined = combined[(combined > 0.0) & (combined < 25.0)]
+    if combined.empty:
+        return np.nan, {}
+
+    latest_dec = float(combined.iloc[-1]) / 100.0
+    by_year: dict[int, float] = {}
+    for yr, grp in combined.groupby(combined.index.year):
+        if not grp.empty:
+            by_year[int(yr)] = float(grp.iloc[-1]) / 100.0
+    return latest_dec, by_year
 
 
 def get_constituents() -> pd.DataFrame:
@@ -585,7 +645,7 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
             iq
             if k in {"revenue", "net_income", "ebit", "ebitda", "tax", "pretax", "interest_expense"}
             else cq
-            if k in {"cfo", "capex", "depr", "dividends_paid"}
+            if k in {"cfo", "capex", "depr", "dividends_paid", "repurchase", "issuance", "net_stock_issuance"}
             else bq,
             k,
         )
@@ -596,7 +656,7 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
             ia
             if k in {"revenue", "net_income", "ebit", "ebitda", "tax", "pretax", "interest_expense"}
             else ca
-            if k in {"cfo", "capex", "depr", "dividends_paid"}
+            if k in {"cfo", "capex", "depr", "dividends_paid", "repurchase", "issuance", "net_stock_issuance"}
             else ba,
             k,
         )
@@ -616,6 +676,11 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
     capex = abs(capex_raw) if np.isfinite(capex_raw) else np.nan
     dividends_raw = ttm(q["dividends_paid"])
     dividends_paid = abs(dividends_raw) if np.isfinite(dividends_raw) else np.nan
+    net_buyback = _compute_net_buyback(
+        ttm(q["repurchase"]),
+        ttm(q["issuance"]),
+        ttm(q["net_stock_issuance"]),
+    )
 
     debt = latest(q["debt"])
     cash = latest(q["cash"])
@@ -644,6 +709,12 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
     if not np.isfinite(dividends_paid):
         div_y = latest(a["dividends_paid"])
         dividends_paid = abs(div_y) if np.isfinite(div_y) else np.nan
+    if not np.isfinite(net_buyback):
+        net_buyback = _compute_net_buyback(
+            latest(a["repurchase"]),
+            latest(a["issuance"]),
+            latest(a["net_stock_issuance"]),
+        )
     if not np.isfinite(interest_expense):
         interest_expense = nearest_value(a["interest_expense"], a["interest_expense"].index[0]) if not a["interest_expense"].empty else np.nan
     if np.isfinite(debt) and np.isfinite(equity):
@@ -693,12 +764,35 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
     ):
         mcap = current_shares * current_price
 
+    # Pull consensus forward valuation metrics safely from ticker.info
+    forward_net_income = np.nan
+    peg_ratio_i = np.nan
+    try:
+        info = obj.info or {}
+        f_pe = finite(info.get("forwardPE"))
+        f_eps = finite(info.get("forwardEps"))
+        if np.isfinite(mcap) and mcap > 0 and np.isfinite(f_pe) and 0.5 <= f_pe <= 500.0:
+            forward_net_income = mcap / f_pe
+        elif np.isfinite(f_eps) and np.isfinite(current_shares) and current_shares > 0:
+            cand_fni = f_eps * current_shares
+            if np.isfinite(mcap) and mcap > 0 and abs(cand_fni) <= 2.0 * mcap:
+                forward_net_income = cand_fni
+        raw_peg = finite(info.get("trailingPegRatio"))
+        if not np.isfinite(raw_peg):
+            raw_peg = finite(info.get("pegRatio"))
+        if np.isfinite(raw_peg) and 0.05 <= raw_peg <= 15.0:
+            peg_ratio_i = raw_peg
+    except Exception:
+        pass
+
     current = {
         "ticker": ticker,
         "sector": sector_name,
         "market_cap": mcap,
         "revenue": revenue,
         "net_income": net_income,
+        "forward_net_income": forward_net_income,
+        "peg_ratio": peg_ratio_i,
         "ebitda": ebitda,
         "ebit": ebit,
         "cfo": cfo,
@@ -709,6 +803,7 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
         "assets": assets,
         "tangible_equity": tangible_equity,
         "dividends_paid": dividends_paid,
+        "net_buyback": net_buyback,
         "interest_expense": abs(interest_expense) if np.isfinite(interest_expense) else np.nan,
         "depreciation": abs(depr) if np.isfinite(depr) else np.nan,
         "ffo_proxy": (
@@ -730,6 +825,9 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
         "cfo",
         "capex",
         "dividends_paid",
+        "repurchase",
+        "issuance",
+        "net_stock_issuance",
         "debt",
         "equity",
         "assets",
@@ -767,6 +865,11 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
         cap_y = abs(cap_y_raw) if np.isfinite(cap_y_raw) else np.nan
         div_y_raw = nearest_value(a["dividends_paid"], d)
         div_y = abs(div_y_raw) if np.isfinite(div_y_raw) else np.nan
+        net_buyback_y = _compute_net_buyback(
+            nearest_value(a["repurchase"], d),
+            nearest_value(a["issuance"], d),
+            nearest_value(a["net_stock_issuance"], d),
+        )
         debt_y = nearest_value(a["debt"], d)
         cash_y = nearest_value(a["cash"], d)
         eq_y = nearest_value(a["equity"], d)
@@ -828,6 +931,7 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
                 "assets": assets_y,
                 "tangible_equity": tangible_equity_y,
                 "dividends_paid": div_y,
+                "net_buyback": net_buyback_y,
                 "interest_expense": abs(interest_y) if np.isfinite(interest_y) else np.nan,
                 "depreciation": abs(dep_y) if np.isfinite(dep_y) else np.nan,
                 "ffo_proxy": (
@@ -851,6 +955,7 @@ def aggregate(
     sector_cap_map: dict[str, float] | None = None,
     sector_total_cap: float | None = None,
     sector_constituent_count: int | None = None,
+    tnx_yield: float | None = None,
 ) -> dict:
     def eligible(*fields):
         return [
@@ -888,6 +993,70 @@ def aggregate(
     pe_rows = eligible("market_cap", "net_income")
     pe = pos_div(s(pe_rows, "market_cap"), s(pe_rows, "net_income"))
 
+    fwd_rows = eligible("market_cap", "forward_net_income")
+    forward_pe = pos_div(
+        s(fwd_rows, "market_cap"),
+        s(fwd_rows, "forward_net_income"),
+    )
+    fg_rows = eligible("market_cap", "net_income", "forward_net_income")
+    ttm_ni_fg = s(fg_rows, "net_income")
+    fwd_ni_fg = s(fg_rows, "forward_net_income")
+    forward_eps_growth = (
+        (fwd_ni_fg / ttm_ni_fg - 1.0)
+        if np.isfinite(ttm_ni_fg) and ttm_ni_fg > 0 and np.isfinite(fwd_ni_fg) and fwd_ni_fg > 0
+        else np.nan
+    )
+
+    # Sector PEG: prefer market-cap-weighted 5Y consensus PEG when coverage >= 30%,
+    # else fall back to Forward P/E divided by implied forward earnings growth (%).
+    peg_rows = [
+        r
+        for r in eligible("market_cap", "peg_ratio")
+        if 0.05 <= finite(r.get("peg_ratio")) <= 15.0 and finite(r.get("market_cap")) > 0
+    ]
+    peg_cap = s(peg_rows, "market_cap")
+    if peg_rows and np.isfinite(total_cap) and total_cap > 0 and peg_cap >= 0.30 * total_cap:
+        peg_ratio = float(
+            np.nansum([finite(r["market_cap"]) * finite(r["peg_ratio"]) for r in peg_rows]) / peg_cap
+        )
+    elif (
+        np.isfinite(forward_pe)
+        and forward_pe > 0
+        and np.isfinite(forward_eps_growth)
+        and forward_eps_growth >= 0.02
+    ):
+        cand_peg = forward_pe / (forward_eps_growth * 100.0)
+        peg_ratio = cand_peg if 0.05 <= cand_peg <= 15.0 else np.nan
+    else:
+        peg_ratio = np.nan
+
+    tnx_f = finite(tnx_yield)
+    erp_10y = (
+        (1.0 / pe) - tnx_f
+        if np.isfinite(pe) and pe > 0 and np.isfinite(tnx_f)
+        else np.nan
+    )
+
+    ev_sales_rows = eligible("market_cap", "debt", "cash", "revenue")
+    ev_sales_num = (
+        s(ev_sales_rows, "market_cap")
+        + s(ev_sales_rows, "debt")
+        - s(ev_sales_rows, "cash")
+        if ev_sales_rows
+        else np.nan
+    )
+    ev_sales = pos_div(ev_sales_num, s(ev_sales_rows, "revenue"))
+
+    ev_ebit_rows = eligible("market_cap", "debt", "cash", "ebit")
+    ev_ebit_num = (
+        s(ev_ebit_rows, "market_cap")
+        + s(ev_ebit_rows, "debt")
+        - s(ev_ebit_rows, "cash")
+        if ev_ebit_rows
+        else np.nan
+    )
+    ev_ebit = pos_div(ev_ebit_num, s(ev_ebit_rows, "ebit"))
+
     ev_rows = eligible("market_cap", "debt", "cash", "ebitda")
     ev = (
         s(ev_rows, "market_cap")
@@ -897,6 +1066,21 @@ def aggregate(
         else np.nan
     )
     ev_ebitda = pos_div(ev, s(ev_rows, "ebitda"))
+
+    ev_fcf_rows = eligible("market_cap", "debt", "cash", "cfo", "capex")
+    ev_fcf_num = (
+        s(ev_fcf_rows, "market_cap")
+        + s(ev_fcf_rows, "debt")
+        - s(ev_fcf_rows, "cash")
+        if ev_fcf_rows
+        else np.nan
+    )
+    ev_fcf_den = (
+        s(ev_fcf_rows, "cfo") - s(ev_fcf_rows, "capex")
+        if ev_fcf_rows
+        else np.nan
+    )
+    ev_fcf = pos_div(ev_fcf_num, ev_fcf_den)
 
     lev_rows = eligible("debt", "cash", "ebitda")
     net_debt_ebitda = pos_div(
@@ -987,9 +1171,31 @@ def aggregate(
         s(div_rows, "market_cap"),
     )
 
-    # Specialized disclosure metrics. Keep blank unless a dedicated,
-    # comparable source is added; do not substitute accounting proxies.
-    p_nav = np.nan
+    nb_rows = eligible("market_cap", "cfo")
+    if not nb_rows:
+        nb_rows = eligible("market_cap", "net_buyback")
+    has_nb = any(np.isfinite(finite(r.get("net_buyback"))) for r in nb_rows)
+    if nb_rows and has_nb:
+        nb_total = float(
+            np.nansum([
+                finite(r.get("net_buyback")) if np.isfinite(finite(r.get("net_buyback"))) else 0.0
+                for r in nb_rows
+            ])
+        )
+        net_buyback_yield = pos_div(nb_total, s(nb_rows, "market_cap"))
+    else:
+        net_buyback_yield = np.nan
+
+    if np.isfinite(dividend_yield) and np.isfinite(net_buyback_yield):
+        shareholder_yield = dividend_yield + net_buyback_yield
+    elif np.isfinite(dividend_yield):
+        shareholder_yield = dividend_yield
+    elif np.isfinite(net_buyback_yield):
+        shareholder_yield = net_buyback_yield
+    else:
+        shareholder_yield = np.nan
+
+    # Specialized disclosure metrics populated via dedicated regulatory APIs.
     nim = np.nan
     npl_ratio = np.nan
     cet1_ratio = np.nan
@@ -1025,7 +1231,10 @@ def aggregate(
     p_ffo_proxy = pos_div(s(ffo_rows, "market_cap"), ffo_proxy_total)
 
     if sector_name == "Financials":
+        ev_sales = np.nan
+        ev_ebit = np.nan
         ev_ebitda = np.nan
+        ev_fcf = np.nan
         net_debt_ebitda = np.nan
         cfo_margin = np.nan
         capex_cfo = np.nan
@@ -1036,7 +1245,14 @@ def aggregate(
 
     return {
         "pe_ttm": pe,
+        "forward_pe": forward_pe,
+        "peg_ratio": peg_ratio,
+        "forward_eps_growth": forward_eps_growth,
+        "erp_10y": erp_10y,
+        "ev_sales": ev_sales,
+        "ev_ebit": ev_ebit,
         "ev_ebitda": ev_ebitda,
+        "ev_fcf": ev_fcf,
         "fcf_yield": fcf_yield,
         "net_debt_ebitda": net_debt_ebitda,
         "cfo_margin": cfo_margin,
@@ -1051,11 +1267,12 @@ def aggregate(
         "revenue_assets": revenue_assets,
         "p_book": p_book,
         "p_tbv": p_tbv,
-        "p_nav": p_nav,
         "nim": nim,
         "npl_ratio": npl_ratio,
         "cet1_ratio": cet1_ratio,
         "dividend_yield": dividend_yield,
+        "net_buyback_yield": net_buyback_yield,
+        "shareholder_yield": shareholder_yield,
         "rotce": rotce,
         "debt_assets": debt_assets,
         "equity_assets": equity_assets,
@@ -1108,7 +1325,14 @@ def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
         "constituents",
         "coverage_pct",
         "pe_ttm",
+        "forward_pe",
+        "peg_ratio",
+        "forward_eps_growth",
+        "erp_10y",
+        "ev_sales",
+        "ev_ebit",
         "ev_ebitda",
+        "ev_fcf",
         "fcf_yield",
         "net_debt_ebitda",
         "cfo_margin",
@@ -1126,6 +1350,8 @@ def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
         "npl_ratio",
         "cet1_ratio",
         "dividend_yield",
+        "net_buyback_yield",
+        "shareholder_yield",
         "debt_assets",
         "equity_assets",
         "interest_coverage",
@@ -1168,7 +1394,8 @@ def main():
     )
     fdic_bank_metrics = build_financial_bank_metrics(constituents)
     tickers = constituents["ticker"].tolist()
-    prices = download_prices(tickers)
+    prices = download_prices(tickers + ["^TNX"])
+    tnx_latest, tnx_by_year = _load_tnx_yields(prices)
     sector_map = dict(
         zip(constituents["ticker"], constituents["sector"])
     )
@@ -1238,6 +1465,7 @@ def main():
                 sector_cap_map=sector_cap_maps[sector_name],
                 sector_total_cap=sector_total_caps[sector_name],
                 sector_constituent_count=sector_counts[sector_name],
+                tnx_yield=tnx_by_year.get(int(year)),
             )
             w_cov = finite(row.get("coverage_pct"))
             c_cov = finite(row.get("constituent_coverage_pct"))
@@ -1278,7 +1506,13 @@ def main():
     hist_df = pd.DataFrame(annual_out)
     metric_cols = [
         "pe_ttm",
+        "forward_pe",
+        "peg_ratio",
+        "erp_10y",
+        "ev_sales",
+        "ev_ebit",
         "ev_ebitda",
+        "ev_fcf",
         "fcf_yield",
         "net_debt_ebitda",
         "cfo_margin",
@@ -1293,11 +1527,12 @@ def main():
         "revenue_assets",
         "p_book",
         "p_tbv",
-        "p_nav",
         "nim",
         "npl_ratio",
         "cet1_ratio",
         "dividend_yield",
+        "net_buyback_yield",
+        "shareholder_yield",
         "rotce",
         "debt_assets",
         "equity_assets",
@@ -1322,6 +1557,7 @@ def main():
             sector_cap_map=sector_cap_maps[sector_name],
             sector_total_cap=sector_total_caps[sector_name],
             sector_constituent_count=sector_counts[sector_name],
+            tnx_yield=tnx_latest,
         )
         cur_cov = finite(cur.get("coverage_pct"))
         if (
@@ -1412,10 +1648,11 @@ def main():
     meta = {
         "as_of": as_of,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "tnx_10y_yield": round(float(tnx_latest), 5) if np.isfinite(tnx_latest) else None,
         "source": (
             "S&P 500 constituents from Wikipedia; company financial statements, "
-            "market cap and prices from Yahoo Finance via yfinance; bank regulatory "
-            "ratios from the FDIC BankFind Suite API"
+            "consensus forward multiples, market cap and prices from Yahoo Finance via yfinance; "
+            "10Y Treasury yield (^TNX) for ERP; bank regulatory ratios from the FDIC BankFind Suite API"
         ),
         "universe_method": (
             "Current S&P 500 constituents backcast to their complete annual "
@@ -1445,6 +1682,14 @@ def main():
                 "not simple averages of company ratios."
             ),
             (
+                "Forward P/E aggregates sector market cap divided by consensus forward earnings; "
+                "PEG prefers market-cap-weighted 5Y consensus PEG (falling back to Forward P/E / implied 1Y EPS growth %)."
+            ),
+            (
+                "ERP (vs 10Y) is Earnings Yield (1 / TTM P/E) minus 10Y US Treasury yield (^TNX), "
+                "using each historical year's year-end 10Y yield for the 5Y benchmark range."
+            ),
+            (
                 "Historical fiscal years with incomplete reporting coverage "
                 "(e.g. partial non-calendar fiscal year filings) are excluded from "
                 "annual history and 5Y averages so minority-sample distortions do not skew benchmarks."
@@ -1458,13 +1703,9 @@ def main():
                 "whenever debt and equity are available."
             ),
             (
-                "Financials excludes corporate-style net debt/EBITDA, FCF, ROIC "
+                "Financials excludes corporate-style EV multiples, net debt/EBITDA, FCF, ROIC "
                 "and EBITDA margin as non-comparable. P/TBV and ROTCE use a tangible "
                 "common equity proxy defined as book equity less goodwill and identifiable intangibles."
-            ),
-            (
-                "Real Estate P/NAV requires specialized REIT NAV estimates and remains blank; "
-                "no book-value proxy is substituted."
             ),
             (
                 "Financials NIM, NPL Ratio and CET1 Ratio use S&P 500 bank constituents "
@@ -1475,11 +1716,11 @@ def main():
             ),
             (
                 "Point-in-time sector snapshots are appended idempotently to "
-                "sp500_sector_fundamentals_snapshots.csv for historical backtracking."
+                "sp500_sector_fundamentals_snapshots.csv for historical backtracking (including Forward P/E and PEG)."
             ),
             (
-                "Dividend Yield is a trailing cash-dividend yield based on reported cash dividends "
-                "paid divided by market capitalization; it is not a forward indicated yield."
+                "Dividend Yield is trailing cash dividends / market cap; Net Buyback Yield is "
+                "(stock repurchases - stock issuances) / market cap; Shareholder Yield = Dividend Yield + Net Buyback Yield."
             ),
             (
                 "Real Estate FFO is a proxy defined as net income plus depreciation "
@@ -1495,7 +1736,7 @@ def main():
 
     print(
         summary_df[
-            ["sector", "coverage_pct", "pe_ttm", "roic", "capex_cfo"]
+            ["sector", "coverage_pct", "pe_ttm", "forward_pe", "erp_10y", "shareholder_yield"]
         ].to_string(index=False)
     )
 

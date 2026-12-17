@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 SUMMARY_PATH = DATA_DIR / "sp500_sector_fundamentals.csv"
 HISTORY_PATH = DATA_DIR / "sp500_sector_fundamentals_history.csv"
+SNAPSHOTS_PATH = DATA_DIR / "sp500_sector_fundamentals_snapshots.csv"
 BANK_HISTORY_PATH = DATA_DIR / "financials_bank_regulatory_history.csv"
 META_PATH = DATA_DIR / "sp500_sector_fundamentals_meta.json"
 
@@ -31,11 +32,16 @@ SECTOR_ORDER = [
 MATRIX_METRIC_GROUPS = [
     ("估值", [
         ("P/E (TTM)", "pe_ttm", "x", "standard"),
+        ("Forward P/E", "forward_pe", "x", "standard"),
+        ("PEG", "peg_ratio", "x", "standard"),
+        ("ERP (vs 10Y)", "erp_10y", "%", "standard"),
+        ("EV / Sales", "ev_sales", "x", "standard"),
+        ("EV / EBIT", "ev_ebit", "x", "standard"),
         ("EV / EBITDA", "ev_ebitda", "x", "standard"),
+        ("EV / FCF", "ev_fcf", "x", "standard"),
         ("FCF Yield", "fcf_yield", "%", "standard"),
         ("P/B", "p_book", "x", "all"),
         ("P/TBV", "p_tbv", "x", "financials"),
-        ("P/NAV", "p_nav", "x", "real_estate"),
         ("P/FFO", "p_ffo_proxy", "x", "real_estate"),
     ]),
     ("现金流与杠杆", [
@@ -63,6 +69,8 @@ MATRIX_METRIC_GROUPS = [
     ]),
     ("股东回报", [
         ("Dividend Yield", "dividend_yield", "%", "all"),
+        ("Net Buyback Yield", "net_buyback_yield", "%", "all"),
+        ("Shareholder Yield", "shareholder_yield", "%", "all"),
         ("FFO Yield", "ffo_proxy_yield", "%", "real_estate"),
     ]),
 ]
@@ -71,17 +79,18 @@ MATRIX_METRIC_GROUPS = [
 @st.cache_data(ttl=300, show_spinner=False)
 def load_data():
     if not SUMMARY_PATH.exists():
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}
     summary = pd.read_csv(SUMMARY_PATH)
     history = pd.read_csv(HISTORY_PATH) if HISTORY_PATH.exists() else pd.DataFrame()
     bank_history = pd.read_csv(BANK_HISTORY_PATH) if BANK_HISTORY_PATH.exists() else pd.DataFrame()
+    snapshots = pd.read_csv(SNAPSHOTS_PATH) if SNAPSHOTS_PATH.exists() else pd.DataFrame()
     meta = {}
     if META_PATH.exists():
         try:
             meta = json.loads(META_PATH.read_text(encoding="utf-8"))
         except Exception:
             meta = {}
-    return summary, history, bank_history, meta
+    return summary, history, bank_history, snapshots, meta
 
 
 def _detect_theme_class() -> str:
@@ -132,7 +141,28 @@ def _metric_applies(scope: str, sector: str) -> bool:
     return False
 
 
-def _history_range(history: pd.DataFrame, bank_history: pd.DataFrame, sector: str, field: str):
+def _history_range(
+    history: pd.DataFrame,
+    bank_history: pd.DataFrame,
+    sector: str,
+    field: str,
+    snapshots: pd.DataFrame | None = None,
+):
+    if field in {"forward_pe", "peg_ratio"}:
+        if snapshots is None or snapshots.empty or field not in snapshots.columns or "sector" not in snapshots.columns:
+            return None
+        work = snapshots.loc[snapshots["sector"].astype(str) == sector].copy()
+        if "as_of" in work.columns:
+            work["_date"] = pd.to_datetime(work["as_of"], errors="coerce")
+            work = work.dropna(subset=["_date"]).sort_values("_date").drop_duplicates(subset=["_date"], keep="last")
+            if not work.empty:
+                cutoff = work["_date"].max() - pd.DateOffset(years=5)
+                work = work.loc[work["_date"] >= cutoff]
+        values = pd.to_numeric(work[field], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+        if len(values) < 2:
+            return None
+        return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
+
     source = history
     if sector == "Financials" and field in {"nim", "npl_ratio", "cet1_ratio"}:
         source = bank_history
@@ -171,16 +201,16 @@ def _box_for_label(cx: float, width: float, lo: float = 1.0, hi: float = 123.0) 
     return cx - half, cx + half, cx
 
 
-def _range_cell(current, history_range, kind: str) -> str:
+def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
     if current is None or pd.isna(current):
         return '<div class="sf-cell-empty">—</div>'
     current = float(current)
     current_text = fmt_metric(current, kind)
     if history_range is None:
+        tip = f"当前现值: {current_text}{extra_tip} · 历史区间随定期快照自动积累"
         return (
-            '<div class="sf-cell">'
-            f'<div class="sf-head"><span class="sf-current">{current_text}</span></div>'
-            '<div class="sf-no-history">暂无5年历史</div>'
+            f'<div class="sf-cell sf-cell-single" title="{tip}">'
+            f'<span class="sf-current">{current_text}</span>'
             '</div>'
         )
 
@@ -335,7 +365,7 @@ def _range_cell(current, history_range, kind: str) -> str:
     )
 
     title = (
-        f"当前现值: {current_text}{diff_tip} · {pos_note} | "
+        f"当前现值: {current_text}{diff_tip}{extra_tip} · {pos_note} | "
         f"5Y低: {low_text} | 5Y均: {avg_text} | 5Y高: {high_text} | 观测期数: {count}"
     )
     return f'<div class="sf-cell" title="{title}">{svg}</div>'
@@ -345,7 +375,9 @@ def render_fundamentals_matrix(
     summary: pd.DataFrame,
     history: pd.DataFrame,
     bank_history: pd.DataFrame,
+    snapshots: pd.DataFrame | None = None,
     meta_pills: list[str] | None = None,
+    tnx_10y: float | None = None,
 ) -> None:
     sector_rows = {str(row["sector"]): row for _, row in summary.iterrows()}
     sectors = [s for s in SECTOR_ORDER if s in sector_rows]
@@ -555,9 +587,10 @@ def render_fundamentals_matrix(
       border-bottom:1px solid var(--sf-group-border);
     }
     .sf-cell{min-width:0;padding:0;line-height:1}
+    .sf-cell-single{padding:4px 0}
     .sf-head{display:flex;align-items:baseline;justify-content:center;gap:3px;margin-bottom:0}
     .sf-current{font-size:11.5px;font-weight:800;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
-    .sf-range{display:block;width:100%;height:32px;overflow:visible}
+    .sf-range{display:block;width:100%;height:31px;overflow:visible}
     .sf-cell-empty{color:var(--sf-empty);font-size:10.5px;line-height:1.2;padding:3px 0}
     .sf-no-history{font-size:8.5px;color:var(--sf-lbl);margin-top:1px}
     </style>
@@ -603,8 +636,15 @@ def render_fundamentals_matrix(
                     continue
                 row = sector_rows[sector]
                 current = pd.to_numeric(pd.Series([row.get(field)]), errors="coerce").iloc[0]
-                hist_range = _history_range(history, bank_history, sector, field)
-                parts.append(f"<td>{_range_cell(current, hist_range, kind)}</td>")
+                hist_range = _history_range(history, bank_history, sector, field, snapshots=snapshots)
+                extra_tip = ""
+                if field in {"forward_pe", "peg_ratio"}:
+                    fwd_g = pd.to_numeric(pd.Series([row.get("forward_eps_growth")]), errors="coerce").iloc[0]
+                    if pd.notna(fwd_g) and np.isfinite(float(fwd_g)):
+                        extra_tip = f" · 隐含1Y盈利增速: {float(fwd_g):+.1%}"
+                elif field == "erp_10y" and tnx_10y is not None and np.isfinite(tnx_10y):
+                    extra_tip = f" · 基准10Y美债: {tnx_10y:.2%}"
+                parts.append(f"<td>{_range_cell(current, hist_range, kind, extra_tip=extra_tip)}</td>")
             parts.append("</tr>")
 
     parts.append("</tbody></table></div></div>")
@@ -612,7 +652,7 @@ def render_fundamentals_matrix(
 
 
 def render_sector_fundamentals() -> None:
-    summary, history, bank_history, meta = load_data()
+    summary, history, bank_history, snapshots, meta = load_data()
 
     if summary.empty:
         st.markdown("### S&P 500 Sector Fundamentals")
@@ -636,23 +676,39 @@ def render_sector_fundamentals() -> None:
     constituent_total = int(pd.to_numeric(summary.get("constituents"), errors="coerce").fillna(0).sum())
     coverage = pd.to_numeric(summary.get("coverage_pct"), errors="coerce")
     cov_text = "—" if coverage is None or coverage.dropna().empty else f"{coverage.median():.0%}"
+    tnx_val = meta.get("tnx_10y_yield") if isinstance(meta, dict) else None
+    try:
+        tnx_10y = float(tnx_val) if tnx_val is not None and np.isfinite(float(tnx_val)) else None
+    except Exception:
+        tnx_10y = None
+
     meta_pills = [
         f"日期 {as_of}",
         f"板块 {summary['sector'].notna().sum()}/11",
         f"成分股 {constituent_total}",
         f"覆盖 {cov_text}",
     ]
+    if tnx_10y is not None:
+        meta_pills.append(f"10Y美债 {tnx_10y:.2%}")
 
-    render_fundamentals_matrix(summary, history, bank_history, meta_pills=meta_pills)
+    render_fundamentals_matrix(
+        summary,
+        history,
+        bank_history,
+        snapshots=snapshots,
+        meta_pills=meta_pills,
+        tnx_10y=tnx_10y,
+    )
 
     bank_reg = meta.get("financials_bank_regulatory", {}) if isinstance(meta, dict) else {}
     bank_date = bank_reg.get("report_date") or "—"
     bank_matched = bank_reg.get("matched_count", 0)
     bank_candidates = bank_reg.get("candidate_count", 0)
     st.caption(
-        f"悬停任意单元格可查看精确现值、较 5Y 均值偏离度、历史低/均/高及观测期数。"
+        f"悬停任意单元格可查看精确现值、较 5Y 均值偏离度、隐含增速、历史低/均/高及观测期数。"
+        f"Forward P/E 与 PEG 的历史区间随定期快照自动沉淀；"
         f"Financials 的 NIM / NPL / CET1 来自 FDIC BankFind Suite（覆盖 {bank_matched}/{bank_candidates}，最新监管期 {bank_date}）；"
-        f"Real Estate 的 FFO 为公开财报推导 proxy，P/NAV 如无可靠数据则留空。"
+        f"Real Estate 的 FFO 为公开财报推导 proxy。"
     )
 
     with st.expander("方法与数据质量说明"):
@@ -661,10 +717,11 @@ def render_sector_fundamentals() -> None:
     - **数据源**：{source_note}。
     - **Universe**：当前 S&P 500 成分股及其 GICS Sector；历史部分为 current-constituent backcast，存在 survivorship bias。
     - **完整财年门控**：年度历史与 5Y 区间仅纳入市值权重覆盖 ≥ 70% 且成分股覆盖 ≥ 50% 的完整财年，自动剔除尚未出完年报的半年度/少数非自然年样本。
-    - **P/E (TTM)**：现值 = 当前板块总市值 / 板块 TTM 总净利润；5Y 区间与均值为最近最多 5 个完整财年的板块年度 P/E（若现值低于 5Y 最低或高于 5Y 最高，图上会以蓝色虚线向区间外延伸）。
-    - **EV/EBITDA**：EV = Market Cap + Total Debt - Cash。
-    - **FCF**：Operating Cash Flow - Capex；Capex 按现金流出绝对值处理。
+    - **P/E (TTM) / Forward P/E / PEG**：P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时回退至 Forward P/E ÷ 隐含 1Y 盈利增速(%)。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累。
+    - **ERP (vs 10Y)**：股权风险溢价 = 盈利收益率 `(1 / P/E TTM)` − 10 年期美债收益率（`^TNX`）；5Y 历史区间对应各财年年末 10Y 美债利率。
+    - **EV / Sales、EV / EBIT、EV / EBITDA、EV / FCF**：EV = Market Cap + Total Debt - Cash；FCF = Operating Cash Flow - Capex（Capex 按现金流出绝对值处理）。
     - **ROIC**：NOPAT / Invested Capital（Total Debt + Equity - Cash 口径）。
+    - **股东回报三项**：Dividend Yield = 现金分红 / 市值；Net Buyback Yield = (股票回购 − 股票增发) / 市值（负值代表净增发稀释）；Shareholder Yield = Dividend Yield + Net Buyback Yield。
     - **Financials 专属指标**：P/B、P/TBV、ROE、ROA、Net Margin、ROTCE、Equity/Assets、Assets/Equity，以及来自 FDIC 20 季度监管序列的 NIM / NPL Ratio / CET1 Ratio。
     - **Real Estate 专属指标**：P/B、P/FFO Proxy、FFO Yield Proxy、Debt/Assets、Interest Coverage；FFO Proxy = Net Income + D&A，不等同于正式 NAREIT FFO/AFFO。
             """

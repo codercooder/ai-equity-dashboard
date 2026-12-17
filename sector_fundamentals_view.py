@@ -84,6 +84,32 @@ def load_data():
     return summary, history, bank_history, meta
 
 
+def _detect_theme_class() -> str:
+    """Detect active Streamlit theme ('dark' / 'light') with safe OS-preference fallback."""
+    try:
+        ctx_theme = getattr(getattr(st, "context", None), "theme", None)
+        t_type = getattr(ctx_theme, "type", None)
+        if isinstance(t_type, str):
+            low = t_type.strip().lower()
+            if low == "dark":
+                return "sf-theme-dark"
+            if low == "light":
+                return "sf-theme-light"
+    except Exception:
+        pass
+    try:
+        base = st.get_option("theme.base")
+        if isinstance(base, str):
+            low = base.strip().lower()
+            if low == "dark":
+                return "sf-theme-dark"
+            if low == "light":
+                return "sf-theme-light"
+    except Exception:
+        pass
+    return "sf-theme-auto"
+
+
 def fmt_metric(value, kind: str) -> str:
     if value is None or pd.isna(value):
         return "—"
@@ -167,13 +193,13 @@ def _range_cell(current, history_range, kind: str) -> str:
     if current < low - 1e-12:
         ext_line = (
             f'<line x1="{x_cur:.1f}" y1="11" x2="{x_low:.1f}" y2="11" '
-            'stroke="#38BDF8" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.85"/>'
+            'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "低于5Y最低"
     elif current > high + 1e-12:
         ext_line = (
             f'<line x1="{x_high:.1f}" y1="11" x2="{x_cur:.1f}" y2="11" '
-            'stroke="#38BDF8" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.85"/>'
+            'stroke="var(--sf-cur)" stroke-width="1.6" stroke-dasharray="3,2" opacity="0.88"/>'
         )
         pos_note = "高于5Y最高"
 
@@ -192,20 +218,20 @@ def _range_cell(current, history_range, kind: str) -> str:
         badge_cls = "sf-badge-out" if pos_note != "位于5Y区间内" else "sf-badge"
         badge_html = f'<span class="{badge_cls}">{badge_txt}</span>'
 
-    # Orange diamond centered at x_avg
+    # Amber diamond centered at x_avg
     diamond = f"{x_avg:.1f},6.4 {x_avg + 4.2:.1f},11.0 {x_avg:.1f},15.6 {x_avg - 4.2:.1f},11.0"
 
     svg = (
         '<svg class="sf-range" viewBox="0 0 136 22" role="img" '
         'aria-label="Current value vs 5-year range">'
-        '<line x1="8" y1="11" x2="128" y2="11" stroke="rgba(148,163,184,0.16)" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="8" y1="11" x2="128" y2="11" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
         f'{ext_line}'
-        f'<line x1="{x_low:.1f}" y1="11" x2="{x_high:.1f}" y2="11" stroke="#94A3B8" stroke-width="3.0" stroke-linecap="round"/>'
-        f'<line x1="{x_low:.1f}" y1="7" x2="{x_low:.1f}" y2="15" stroke="#CBD5E1" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<line x1="{x_high:.1f}" y1="7" x2="{x_high:.1f}" y2="15" stroke="#CBD5E1" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<polygon points="{diamond}" fill="#F59E0B" stroke="#0B1220" stroke-width="0.9"/>'
-        f'<line x1="{x_cur:.1f}" y1="2.5" x2="{x_cur:.1f}" y2="19.5" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round"/>'
-        f'<circle cx="{x_cur:.1f}" cy="11" r="3.6" fill="#38BDF8" stroke="#0B1220" stroke-width="1.1"/>'
+        f'<line x1="{x_low:.1f}" y1="11" x2="{x_high:.1f}" y2="11" stroke="var(--sf-rng-bar)" stroke-width="3.0" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="7" x2="{x_low:.1f}" y2="15" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<line x1="{x_high:.1f}" y1="7" x2="{x_high:.1f}" y2="15" stroke="var(--sf-rng-tick)" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<polygon points="{diamond}" fill="var(--sf-avg)" stroke="var(--sf-halo)" stroke-width="0.9"/>'
+        f'<line x1="{x_cur:.1f}" y1="2.5" x2="{x_cur:.1f}" y2="19.5" stroke="var(--sf-cur)" stroke-width="1.8" stroke-linecap="round"/>'
+        f'<circle cx="{x_cur:.1f}" cy="11" r="3.6" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
         '</svg>'
     )
 
@@ -230,98 +256,211 @@ def _range_cell(current, history_range, kind: str) -> str:
 def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, bank_history: pd.DataFrame) -> None:
     sector_rows = {str(row["sector"]): row for _, row in summary.iterrows()}
     sectors = [s for s in SECTOR_ORDER if s in sector_rows]
+    theme_cls = _detect_theme_class()
 
     css = """
     <style>
+    /* Theme tokens: clean Light defaults, seamlessly overridden for Dark theme or OS dark preference */
+    .sf-theme-root{
+      --sf-surface:#FFFFFF;
+      --sf-surface-alt:#F8FAFC;
+      --sf-surface-hover:rgba(2,132,199,0.06);
+      --sf-legend-bg:#F8FAFC;
+      --sf-legend-fg:#334155;
+      --sf-border:rgba(15,23,42,0.12);
+      --sf-grid-h:rgba(15,23,42,0.08);
+      --sf-grid-v:rgba(15,23,42,0.06);
+      --sf-shadow:0 2px 12px rgba(15,23,42,0.06);
+      --sf-hdr-bg:#F1F5F9;
+      --sf-hdr-fg:#0F172A;
+      --sf-hdr-border:rgba(15,23,42,0.14);
+      --sf-metric-bg:#F8FAFC;
+      --sf-metric-fg:#0F172A;
+      --sf-metric-hover-bg:#E2E8F0;
+      --sf-group-bg:linear-gradient(90deg, rgba(37,99,235,0.11) 0%, rgba(241,245,249,0.92) 60%, #F8FAFC 100%);
+      --sf-group-fg:#1D4ED8;
+      --sf-group-accent:#2563EB;
+      --sf-group-border:rgba(37,99,235,0.18);
+      --sf-cur:#0284C7;
+      --sf-cur-ring:rgba(2,132,199,0.22);
+      --sf-avg:#D97706;
+      --sf-avg-lbl:#B45309;
+      --sf-rail:rgba(15,23,42,0.10);
+      --sf-rng-bar:#94A3B8;
+      --sf-rng-tick:#475569;
+      --sf-halo:#FFFFFF;
+      --sf-lbl:#64748B;
+      --sf-empty:#94A3B8;
+      --sf-badge-fg:#475569;
+      --sf-badge-bg:rgba(15,23,42,0.06);
+      --sf-badge-out-fg:#0369A1;
+      --sf-badge-out-bg:rgba(2,132,199,0.10);
+      --sf-badge-out-border:rgba(2,132,199,0.28);
+    }
+    .sf-theme-root.sf-theme-dark{
+      --sf-surface:#0B1220;
+      --sf-surface-alt:#0E1627;
+      --sf-surface-hover:rgba(56,189,248,0.08);
+      --sf-legend-bg:#0F172A;
+      --sf-legend-fg:#CBD5E1;
+      --sf-border:rgba(148,163,184,0.24);
+      --sf-grid-h:rgba(148,163,184,0.14);
+      --sf-grid-v:rgba(148,163,184,0.10);
+      --sf-shadow:0 6px 20px rgba(2,6,23,0.28);
+      --sf-hdr-bg:#162032;
+      --sf-hdr-fg:#F8FAFC;
+      --sf-hdr-border:rgba(148,163,184,0.28);
+      --sf-metric-bg:#111B2E;
+      --sf-metric-fg:#E2E8F0;
+      --sf-metric-hover-bg:#16243D;
+      --sf-group-bg:linear-gradient(90deg, rgba(59,130,246,0.26) 0%, rgba(30,41,59,0.85) 55%, rgba(15,23,42,0.95) 100%);
+      --sf-group-fg:#93C5FD;
+      --sf-group-accent:#3B82F6;
+      --sf-group-border:rgba(59,130,246,0.28);
+      --sf-cur:#38BDF8;
+      --sf-cur-ring:rgba(56,189,248,0.25);
+      --sf-avg:#F59E0B;
+      --sf-avg-lbl:#FBBF24;
+      --sf-rail:rgba(148,163,184,0.16);
+      --sf-rng-bar:#94A3B8;
+      --sf-rng-tick:#CBD5E1;
+      --sf-halo:#0B1220;
+      --sf-lbl:#94A3B8;
+      --sf-empty:#475569;
+      --sf-badge-fg:#94A3B8;
+      --sf-badge-bg:rgba(148,163,184,0.14);
+      --sf-badge-out-fg:#7DD3FC;
+      --sf-badge-out-bg:rgba(56,189,248,0.16);
+      --sf-badge-out-border:rgba(56,189,248,0.32);
+    }
+    @media (prefers-color-scheme: dark){
+      .sf-theme-root.sf-theme-auto{
+        --sf-surface:#0B1220;
+        --sf-surface-alt:#0E1627;
+        --sf-surface-hover:rgba(56,189,248,0.08);
+        --sf-legend-bg:#0F172A;
+        --sf-legend-fg:#CBD5E1;
+        --sf-border:rgba(148,163,184,0.24);
+        --sf-grid-h:rgba(148,163,184,0.14);
+        --sf-grid-v:rgba(148,163,184,0.10);
+        --sf-shadow:0 6px 20px rgba(2,6,23,0.28);
+        --sf-hdr-bg:#162032;
+        --sf-hdr-fg:#F8FAFC;
+        --sf-hdr-border:rgba(148,163,184,0.28);
+        --sf-metric-bg:#111B2E;
+        --sf-metric-fg:#E2E8F0;
+        --sf-metric-hover-bg:#16243D;
+        --sf-group-bg:linear-gradient(90deg, rgba(59,130,246,0.26) 0%, rgba(30,41,59,0.85) 55%, rgba(15,23,42,0.95) 100%);
+        --sf-group-fg:#93C5FD;
+        --sf-group-accent:#3B82F6;
+        --sf-group-border:rgba(59,130,246,0.28);
+        --sf-cur:#38BDF8;
+        --sf-cur-ring:rgba(56,189,248,0.25);
+        --sf-avg:#F59E0B;
+        --sf-avg-lbl:#FBBF24;
+        --sf-rail:rgba(148,163,184,0.16);
+        --sf-rng-bar:#94A3B8;
+        --sf-rng-tick:#CBD5E1;
+        --sf-halo:#0B1220;
+        --sf-lbl:#94A3B8;
+        --sf-empty:#475569;
+        --sf-badge-fg:#94A3B8;
+        --sf-badge-bg:rgba(148,163,184,0.14);
+        --sf-badge-out-fg:#7DD3FC;
+        --sf-badge-out-bg:rgba(56,189,248,0.16);
+        --sf-badge-out-border:rgba(56,189,248,0.32);
+      }
+    }
+
     .sf-legend-bar{
       display:flex;flex-wrap:wrap;align-items:center;gap:18px;
       padding:9px 14px;margin:4px 0 10px 0;
-      background:#0F172A;border:1px solid rgba(148,163,184,0.22);border-radius:10px;
-      color:#CBD5E1;font-size:12px;line-height:1.4;
+      background:var(--sf-legend-bg);border:1px solid var(--sf-border);border-radius:10px;
+      color:var(--sf-legend-fg);font-size:12px;line-height:1.4;
     }
     .sf-legend-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-    .sf-dot-cur{width:9px;height:9px;border-radius:50%;background:#38BDF8;display:inline-block;box-shadow:0 0 0 2px rgba(56,189,248,0.25)}
-    .sf-dot-avg{width:8px;height:8px;background:#F59E0B;display:inline-block;transform:rotate(45deg)}
-    .sf-bar-rng{width:18px;height:3px;border-radius:2px;background:#94A3B8;display:inline-block}
-    .sf-bar-ext{width:18px;height:0;border-top:2px dashed #38BDF8;display:inline-block}
+    .sf-dot-cur{width:9px;height:9px;border-radius:50%;background:var(--sf-cur);display:inline-block;box-shadow:0 0 0 2px var(--sf-cur-ring)}
+    .sf-dot-avg{width:8px;height:8px;background:var(--sf-avg);display:inline-block;transform:rotate(45deg)}
+    .sf-bar-rng{width:18px;height:3px;border-radius:2px;background:var(--sf-rng-bar);display:inline-block}
+    .sf-bar-ext{width:18px;height:0;border-top:2px dashed var(--sf-cur);display:inline-block}
 
     .sf-matrix-wrap{
       overflow-x:auto;max-width:100%;
-      background:#0B1220;
-      border:1px solid rgba(148,163,184,0.24);
+      background:var(--sf-surface);
+      border:1px solid var(--sf-border);
       border-radius:12px;
-      box-shadow:0 6px 20px rgba(2,6,23,0.28);
+      box-shadow:var(--sf-shadow);
     }
     table.sf-matrix{
       border-collapse:separate;border-spacing:0;width:100%;
-      min-width:1720px;font-size:12px;color:#E2E8F0;background:#0B1220;
+      min-width:1720px;font-size:12px;color:var(--sf-metric-fg);background:var(--sf-surface);
     }
     .sf-matrix th,.sf-matrix td{
       padding:9px 8px;
-      border-bottom:1px solid rgba(148,163,184,0.14);
-      border-right:1px solid rgba(148,163,184,0.10);
+      border-bottom:1px solid var(--sf-grid-h);
+      border-right:1px solid var(--sf-grid-v);
       text-align:center;vertical-align:middle;
     }
     .sf-matrix thead th{
       position:sticky;top:0;z-index:2;
-      background:#162032;color:#F8FAFC;
+      background:var(--sf-hdr-bg);color:var(--sf-hdr-fg);
       font-weight:700;font-size:12px;line-height:1.3;
       padding:11px 8px;min-width:144px;
-      border-bottom:1px solid rgba(148,163,184,0.28);
+      border-bottom:1px solid var(--sf-hdr-border);
     }
     .sf-matrix th.sf-metric{
       position:sticky;left:0;z-index:3;text-align:left;
       min-width:166px;width:166px;padding-left:14px;
-      background:#162032;color:#F8FAFC;
-      border-right:1px solid rgba(148,163,184,0.28);
+      background:var(--sf-hdr-bg);color:var(--sf-hdr-fg);
+      border-right:1px solid var(--sf-hdr-border);
     }
     .sf-matrix td.sf-metric{
       position:sticky;left:0;z-index:1;text-align:left;
-      padding-left:14px;font-weight:650;color:#E2E8F0;
-      background:#111B2E;white-space:nowrap;
-      border-right:1px solid rgba(148,163,184,0.22);
+      padding-left:14px;font-weight:650;color:var(--sf-metric-fg);
+      background:var(--sf-metric-bg);white-space:nowrap;
+      border-right:1px solid var(--sf-border);
     }
-    .sf-matrix tbody tr.sf-data-row:nth-child(even) td:not(.sf-metric){background:#0E1627}
-    .sf-matrix tbody tr.sf-data-row:nth-child(odd) td:not(.sf-metric){background:#0B1220}
-    .sf-matrix tbody tr.sf-data-row:hover td:not(.sf-metric){background:rgba(56,189,248,0.08)}
-    .sf-matrix tbody tr.sf-data-row:hover td.sf-metric{background:#16243D;color:#FFFFFF}
+    .sf-matrix tbody tr.sf-data-row:nth-child(even) td:not(.sf-metric){background:var(--sf-surface-alt)}
+    .sf-matrix tbody tr.sf-data-row:nth-child(odd) td:not(.sf-metric){background:var(--sf-surface)}
+    .sf-matrix tbody tr.sf-data-row:hover td:not(.sf-metric){background:var(--sf-surface-hover)}
+    .sf-matrix tbody tr.sf-data-row:hover td.sf-metric{background:var(--sf-metric-hover-bg)}
 
     .sf-matrix tr.sf-group td{
-      background:linear-gradient(90deg, rgba(59,130,246,0.26) 0%, rgba(30,41,59,0.85) 55%, rgba(15,23,42,0.95) 100%);
-      color:#93C5FD;font-weight:700;font-size:12px;letter-spacing:0.03em;
+      background:var(--sf-group-bg);
+      color:var(--sf-group-fg);font-weight:700;font-size:12px;letter-spacing:0.03em;
       text-align:left;padding:8px 14px;
-      border-left:3px solid #3B82F6;
-      border-bottom:1px solid rgba(59,130,246,0.28);
+      border-left:3px solid var(--sf-group-accent);
+      border-bottom:1px solid var(--sf-group-border);
     }
     .sf-cell{min-width:128px;padding:1px 2px}
     .sf-head{display:flex;align-items:baseline;justify-content:center;gap:5px;margin-bottom:2px}
-    .sf-current{font-size:13px;font-weight:750;color:#38BDF8;font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
+    .sf-current{font-size:13px;font-weight:750;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
     .sf-badge{
-      font-size:9.5px;font-weight:650;color:#94A3B8;
-      background:rgba(148,163,184,0.14);padding:0 4px;border-radius:4px;
+      font-size:9.5px;font-weight:650;color:var(--sf-badge-fg);
+      background:var(--sf-badge-bg);padding:0 4px;border-radius:4px;
       font-variant-numeric:tabular-nums;
     }
     .sf-badge-out{
-      font-size:9.5px;font-weight:700;color:#7DD3FC;
-      background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.32);
+      font-size:9.5px;font-weight:700;color:var(--sf-badge-out-fg);
+      background:var(--sf-badge-out-bg);border:1px solid var(--sf-badge-out-border);
       padding:0 4px;border-radius:4px;font-variant-numeric:tabular-nums;
     }
     .sf-range{display:block;width:100%;height:22px;overflow:visible}
     .sf-range-labels{
       display:flex;justify-content:space-between;gap:4px;margin-top:1px;
-      font-size:9px;line-height:1.25;color:#94A3B8;
+      font-size:9px;line-height:1.25;color:var(--sf-lbl);
       font-variant-numeric:tabular-nums;white-space:nowrap;
     }
-    .sf-avg-lbl{color:#FBBF24;font-weight:650}
-    .sf-cell-empty{color:#475569;font-size:12px}
-    .sf-no-history{font-size:9.5px;color:#64748B;margin-top:2px}
+    .sf-avg-lbl{color:var(--sf-avg-lbl);font-weight:650}
+    .sf-cell-empty{color:var(--sf-empty);font-size:12px}
+    .sf-no-history{font-size:9.5px;color:var(--sf-lbl);margin-top:2px}
     </style>
     """
 
     legend_html = (
         '<div class="sf-legend-bar">'
-        '<span class="sf-legend-item"><span class="sf-dot-cur"></span><b style="color:#38BDF8">蓝色数字 / 圆点</b> = 当前现值（旁注为较 5Y 均值偏离）</span>'
-        '<span class="sf-legend-item"><span class="sf-dot-avg"></span><b style="color:#FBBF24">橙色菱形 / 均</b> = 5Y 均值</span>'
+        '<span class="sf-legend-item"><span class="sf-dot-cur"></span><b style="color:var(--sf-cur)">蓝色数字 / 圆点</b> = 当前现值（旁注为较 5Y 均值偏离）</span>'
+        '<span class="sf-legend-item"><span class="sf-dot-avg"></span><b style="color:var(--sf-avg-lbl)">橙色菱形 / 均</b> = 5Y 均值</span>'
         '<span class="sf-legend-item"><span class="sf-bar-rng"></span><span>灰色实线（低 ~ 高）= 过去 5 年完整财年区间</span></span>'
         '<span class="sf-legend-item"><span class="sf-bar-ext"></span><span>蓝色虚线 = 当前值突破/低于 5Y 历史区间</span></span>'
         '</div>'
@@ -329,6 +468,7 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
 
     parts = [
         css,
+        f'<div class="sf-theme-root {theme_cls}">',
         legend_html,
         '<div class="sf-matrix-wrap"><table class="sf-matrix"><thead><tr><th class="sf-metric">指标 / 行业</th>',
     ]
@@ -349,7 +489,7 @@ def render_fundamentals_matrix(summary: pd.DataFrame, history: pd.DataFrame, ban
                 parts.append(f"<td>{_range_cell(current, hist_range, kind)}</td>")
             parts.append("</tr>")
 
-    parts.append("</tbody></table></div>")
+    parts.append("</tbody></table></div></div>")
     st.markdown("".join(parts), unsafe_allow_html=True)
 
 

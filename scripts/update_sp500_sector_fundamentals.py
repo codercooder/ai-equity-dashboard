@@ -978,17 +978,30 @@ def aggregate(
         s(fwd_rows, "market_cap"),
         s(fwd_rows, "forward_net_income"),
     )
-    fg_rows = eligible("market_cap", "net_income", "forward_net_income")
-    ttm_ni_fg = s(fg_rows, "net_income")
-    fwd_ni_fg = s(fg_rows, "forward_net_income")
-    forward_eps_growth = (
-        (fwd_ni_fg / ttm_ni_fg - 1.0)
-        if np.isfinite(ttm_ni_fg) and ttm_ni_fg > 0 and np.isfinite(fwd_ni_fg) and fwd_ni_fg > 0
-        else np.nan
-    )
+    # Apples-to-apples Non-GAAP consensus FY1 -> FY2 growth (eliminates GAAP vs Non-GAAP distortion)
+    fy1_fg_rows = eligible("market_cap", "fy1_net_income", "forward_net_income")
+    fy1_ni_fg = s(fy1_fg_rows, "fy1_net_income")
+    fy2_ni_fg = s(fy1_fg_rows, "forward_net_income")
+    if (
+        fy1_fg_rows
+        and np.isfinite(fy1_ni_fg)
+        and fy1_ni_fg > 0
+        and np.isfinite(fy2_ni_fg)
+        and fy2_ni_fg > 0
+    ):
+        forward_eps_growth = fy2_ni_fg / fy1_ni_fg - 1.0
+    else:
+        fg_rows = eligible("market_cap", "net_income", "forward_net_income")
+        ttm_ni_fg = s(fg_rows, "net_income")
+        fwd_ni_fg = s(fg_rows, "forward_net_income")
+        forward_eps_growth = (
+            (fwd_ni_fg / ttm_ni_fg - 1.0)
+            if np.isfinite(ttm_ni_fg) and ttm_ni_fg > 0 and np.isfinite(fwd_ni_fg) and fwd_ni_fg > 0
+            else np.nan
+        )
 
     # Sector PEG: prefer market-cap-weighted 5Y consensus PEG when coverage >= 30%,
-    # else fall back to Forward P/E divided by implied forward earnings growth (%).
+    # else compute Forward P/E divided by apples-to-apples consensus FY1->FY2 growth (%).
     peg_rows = [
         r
         for r in eligible("market_cap", "peg_ratio")
@@ -1006,7 +1019,7 @@ def aggregate(
         and forward_eps_growth >= 0.02
     ):
         cand_peg = forward_pe / (forward_eps_growth * 100.0)
-        peg_ratio = cand_peg if 0.05 <= cand_peg <= 15.0 else np.nan
+        peg_ratio = cand_peg if 0.10 <= cand_peg <= 15.0 else np.nan
     else:
         peg_ratio = np.nan
 
@@ -1359,7 +1372,7 @@ def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _enrich_forward_metrics(current_rows: list[dict]) -> None:
-    """Phase 2: enrich current_rows with forward_net_income & peg_ratio via batched quotes.
+    """Phase 2: enrich current_rows with fy1_net_income, forward_net_income & peg_ratio via batched quotes.
 
     Runs strictly AFTER statement extraction so crumb/quote endpoints can never
     rate-limit or degrade Phase 1 financial statement coverage.
@@ -1369,27 +1382,63 @@ def _enrich_forward_metrics(current_rows: list[dict]) -> None:
     if not tickers:
         return
 
-    def _apply_quote(r: dict, f_pe, f_eps, raw_peg) -> bool:
+    def _apply_quote(
+        r: dict,
+        f_pe,
+        f_eps,
+        raw_peg,
+        fy1_pe=None,
+        fy1_eps=None,
+        trail_pe=None,
+    ) -> bool:
         mcap = finite(r.get("market_cap"))
         shares = finite(r.get("shares"))
         updated = False
         f_pe = finite(f_pe)
         f_eps = finite(f_eps)
-        if np.isfinite(mcap) and mcap > 0 and np.isfinite(f_pe) and 0.5 <= f_pe <= 500.0:
-            r["forward_net_income"] = mcap / f_pe
-            updated = True
-        elif np.isfinite(f_eps) and np.isfinite(shares) and shares > 0:
+        fy1_pe = finite(fy1_pe)
+        fy1_eps = finite(fy1_eps)
+        trail_pe = finite(trail_pe)
+
+        # FY1 (current fiscal year) consensus earnings on Non-GAAP basis
+        fy1_ni = np.nan
+        if np.isfinite(mcap) and mcap > 0 and np.isfinite(fy1_pe) and 3.5 <= fy1_pe <= 200.0:
+            fy1_ni = mcap / fy1_pe
+        elif np.isfinite(fy1_eps) and fy1_eps > 0 and np.isfinite(shares) and shares > 0:
+            cand_fy1 = fy1_eps * shares
+            if np.isfinite(mcap) and mcap > 0 and (mcap / cand_fy1) >= 3.5 and (mcap / cand_fy1) <= 200.0:
+                fy1_ni = cand_fy1
+        if np.isfinite(fy1_ni):
+            r["fy1_net_income"] = fy1_ni
+
+        # FY2 / Forward consensus earnings with strict outlier & split-mismatch guards
+        fwd_ni = np.nan
+        if np.isfinite(mcap) and mcap > 0 and np.isfinite(f_pe) and 3.5 <= f_pe <= 200.0:
+            if not (np.isfinite(trail_pe) and trail_pe > 0 and f_pe < 6.0 and f_pe < 0.25 * trail_pe):
+                fwd_ni = mcap / f_pe
+        elif np.isfinite(f_eps) and f_eps > 0 and np.isfinite(shares) and shares > 0:
             cand_fni = f_eps * shares
-            if np.isfinite(mcap) and mcap > 0 and abs(cand_fni) <= 2.0 * mcap:
-                r["forward_net_income"] = cand_fni
-                updated = True
+            if np.isfinite(mcap) and mcap > 0 and (mcap / cand_fni) >= 3.5 and (mcap / cand_fni) <= 200.0:
+                fwd_ni = cand_fni
+
+        # Reject extreme FY2/FY1 single-stock ratio distortions (>2.5x or <0.35x jump)
+        if np.isfinite(fwd_ni) and np.isfinite(fy1_ni) and fy1_ni > 0:
+            ratio = fwd_ni / fy1_ni
+            if ratio > 2.5 or ratio < 0.35:
+                fwd_ni = np.nan
+
+        if np.isfinite(fwd_ni):
+            r["forward_net_income"] = fwd_ni
+            updated = True
+
         raw_peg = finite(raw_peg)
-        if np.isfinite(raw_peg) and 0.05 <= raw_peg <= 15.0:
+        if np.isfinite(raw_peg) and 0.10 <= raw_peg <= 15.0:
             r["peg_ratio"] = raw_peg
         return updated
 
     # Step 2a: Yahoo v7 batch quote (~11 requests total for all 503 S&P 500 stocks)
     batch_hits = 0
+    it_fwd_samples: list[tuple[float, str, float]] = []
     try:
         from yfinance.data import YfData
 
@@ -1405,13 +1454,22 @@ def _enrich_forward_metrics(current_rows: list[dict]) -> None:
                 for q in results:
                     sym = str(q.get("symbol") or "").upper()
                     if sym in row_by_ticker:
+                        row_ref = row_by_ticker[sym]
                         if _apply_quote(
-                            row_by_ticker[sym],
+                            row_ref,
                             q.get("forwardPE"),
                             q.get("epsForward"),
                             q.get("pegRatio"),
+                            fy1_pe=q.get("priceEpsCurrentYear"),
+                            fy1_eps=q.get("epsCurrentYear"),
+                            trail_pe=q.get("trailingPE"),
                         ):
                             batch_hits += 1
+                            if row_ref.get("sector") == "Information Technology":
+                                m_i = finite(row_ref.get("market_cap"))
+                                f_i = finite(row_ref.get("forward_net_income"))
+                                if np.isfinite(m_i) and np.isfinite(f_i) and f_i > 0:
+                                    it_fwd_samples.append((m_i / f_i, sym, m_i / 1e9))
             except Exception as exc:
                 print(f"WARN forward batch {i // 50 + 1}: {exc}")
             time.sleep(0.25)
@@ -1419,6 +1477,10 @@ def _enrich_forward_metrics(current_rows: list[dict]) -> None:
         print(f"WARN forward batch init: {exc}")
 
     print(f"Phase 2 batch forward quotes matched: {batch_hits}/{len(tickers)}")
+    if it_fwd_samples:
+        it_fwd_samples.sort(key=lambda x: x[2], reverse=True)
+        top_str = ", ".join(f"{s}={pe:.1f}x(${mc:.0f}B)" for pe, s, mc in it_fwd_samples[:8])
+        print(f"IT top-8 forwardPE: {top_str}")
     if batch_hits >= int(0.60 * len(tickers)):
         return
 
@@ -1438,7 +1500,15 @@ def _enrich_forward_metrics(current_rows: list[dict]) -> None:
             raw_peg = info.get("trailingPegRatio")
             if raw_peg is None:
                 raw_peg = info.get("pegRatio")
-            if _apply_quote(r, info.get("forwardPE"), info.get("forwardEps"), raw_peg):
+            if _apply_quote(
+                r,
+                info.get("forwardPE"),
+                info.get("forwardEps"),
+                raw_peg,
+                fy1_pe=info.get("priceEpsCurrentYear"),
+                fy1_eps=info.get("epsCurrentYear"),
+                trail_pe=info.get("trailingPE"),
+            ):
                 fallback_hits += 1
                 consecutive_errors = 0
             else:

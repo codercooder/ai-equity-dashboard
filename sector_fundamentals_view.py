@@ -232,43 +232,61 @@ def _range_cell(current, history_range, kind: str) -> str:
         sub_html = f'<div class="sf-sub-row"><span class="{badge_cls}">{badge_txt}</span></div>'
 
     # Geometrically aligned SVG labels:
-    # - Top lane (y=11): current value directly above the blue dot (x_cur)
-    # - Bottom lane (y=41): low directly under x_low, high directly under x_high
-    # - Amber avg label: placed directly under x_avg if clear of low/high,
-    #   otherwise placed directly above x_avg if clear of current, otherwise shown in sub-row.
-    w_cur = len(current_text) * 6.4 + 4.0
-    w_low = len(low_text) * 5.2 + 3.0
-    w_high = len(high_text) * 5.2 + 3.0
-    w_avg = len(avg_text) * 5.4 + 3.0
+    # - Current (top lane): flush start/end near edges, centered over x_cur in middle
+    # - Low (bottom lane): flush start near left edge, centered directly at x_low otherwise
+    # - High (bottom lane): always right-aligned (text-anchor="end") directly to x_high
+    # - Avg (amber): centered directly at x_avg (bottom lane if clear of low/high, else top lane above x_avg)
+    w_cur = len(current_text) * 6.0 + 3.0
+    w_low = len(low_text) * 4.8 + 2.5
+    w_high = len(high_text) * 4.8 + 2.5
+    w_avg = len(avg_text) * 5.0 + 2.5
 
-    cur_l, cur_r, cur_tx = _box_for_label(x_cur, w_cur)
-    low_l, low_r, low_tx = _box_for_label(x_low, w_low)
-    high_l, high_r, high_tx = _box_for_label(x_high, w_high)
+    if x_cur <= 26.0:
+        cur_anchor = "start"
+        cur_tx = max(2.0, x_cur - 3.0)
+        cur_l, cur_r = cur_tx, cur_tx + w_cur
+    elif x_cur >= 130.0:
+        cur_anchor = "end"
+        cur_tx = min(154.0, x_cur + 3.0)
+        cur_l, cur_r = cur_tx - w_cur, cur_tx
+    else:
+        cur_anchor = "middle"
+        cur_l, cur_r, cur_tx = _box_for_label(x_cur, w_cur)
 
-    # Prevent low/high overlap when [x_low..x_high] is extremely narrow
+    # Low label anchored tightly to x_low
+    if x_low <= 24.0:
+        low_anchor = "start"
+        low_tx = max(2.0, x_low - 2.0)
+        low_l, low_r = low_tx, low_tx + w_low
+    else:
+        low_anchor = "middle"
+        low_l, low_r, low_tx = _box_for_label(x_low, w_low)
+
+    # High label always right-aligned to x_high
+    high_anchor = "end"
+    high_tx = min(154.0, max(2.0 + w_high, x_high + 2.0))
+    high_l, high_r = high_tx - w_high, high_tx
+
+    # If [x_low..x_high] is super tight, keep low snugly to the left of high without overlap
     if low_r + 3.0 > high_l:
-        mid_lh = (x_low + x_high) / 2.0
-        low_tx = max(1.0 + w_low / 2.0, mid_lh - (w_low / 2.0 + 2.0))
-        high_tx = min(155.0 - w_high / 2.0, mid_lh + (w_high / 2.0 + 2.0))
-        low_l, low_r = low_tx - w_low / 2.0, low_tx + w_low / 2.0
-        high_l, high_r = high_tx - w_high / 2.0, high_tx + w_high / 2.0
+        low_anchor = "end"
+        low_tx = max(2.0 + w_low, high_l - 3.0)
+        low_l, low_r = low_tx - w_low, low_tx
 
+    # Avg label tightly centered at x_avg (bottom lane first, top lane if bottom is tight)
     avg_l, avg_r, avg_tx = _box_for_label(x_avg, w_avg)
     avg_svg_text = ""
-    if avg_l >= low_r + 3.0 and avg_r <= high_l - 3.0:
-        # Fits cleanly on the bottom lane directly beneath the orange diamond
+    if avg_l >= low_r + 2.5 and avg_r <= high_l - 2.5:
         avg_svg_text = (
             f'<text x="{avg_tx:.1f}" y="41" text-anchor="middle" '
             f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
         )
-    elif (avg_r <= cur_l - 5.0) or (avg_l >= cur_r + 5.0):
-        # Fits cleanly on the top lane directly above the orange diamond (zero collision with current!)
+    elif (avg_r <= cur_l - 4.0) or (avg_l >= cur_r + 4.0):
         avg_svg_text = (
             f'<text x="{avg_tx:.1f}" y="11" text-anchor="middle" '
             f'fill="var(--sf-avg-lbl)" font-size="8.8" font-weight="700">{avg_text}</text>'
         )
     else:
-        # Both lanes near x_avg are occupied (e.g., current ≈ avg on a narrow bar); show avg cleanly in sub-row
         sub_html = (
             f'<div class="sf-sub-row">'
             f'<span class="sf-avg-lbl">均 {avg_text}</span>'
@@ -282,7 +300,7 @@ def _range_cell(current, history_range, kind: str) -> str:
         '<svg class="sf-range" viewBox="0 0 156 46" role="img" '
         'aria-label="Current value vs 5-year range">'
         # Top lane: bold blue current value directly above blue dot
-        f'<text x="{cur_tx:.1f}" y="11" text-anchor="middle" '
+        f'<text x="{cur_tx:.1f}" y="11" text-anchor="{cur_anchor}" '
         f'fill="var(--sf-cur)" font-size="10.8" font-weight="750">{current_text}</text>'
         # Track rail, optional dashed out-of-range extension, solid 5Y range bar
         '<line x1="6" y1="24" x2="150" y2="24" stroke="var(--sf-rail)" stroke-width="2" stroke-linecap="round"/>'
@@ -295,10 +313,10 @@ def _range_cell(current, history_range, kind: str) -> str:
         # Sky-blue current marker
         f'<line x1="{x_cur:.1f}" y1="15.5" x2="{x_cur:.1f}" y2="32.5" stroke="var(--sf-cur)" stroke-width="1.8" stroke-linecap="round"/>'
         f'<circle cx="{x_cur:.1f}" cy="24" r="3.6" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
-        # Bottom lane: gray low & high directly aligned under x_low and x_high
-        f'<text x="{low_tx:.1f}" y="41" text-anchor="middle" '
+        # Bottom lane: low snugly at x_low, high right-aligned to x_high
+        f'<text x="{low_tx:.1f}" y="41" text-anchor="{low_anchor}" '
         f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{low_text}</text>'
-        f'<text x="{high_tx:.1f}" y="41" text-anchor="middle" '
+        f'<text x="{high_tx:.1f}" y="41" text-anchor="{high_anchor}" '
         f'fill="var(--sf-lbl)" font-size="8.6" font-weight="600">{high_text}</text>'
         f'{avg_svg_text}'
         '</svg>'

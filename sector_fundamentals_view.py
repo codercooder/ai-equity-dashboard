@@ -12,6 +12,7 @@ DATA_DIR = ROOT / "data"
 SUMMARY_PATH = DATA_DIR / "sp500_sector_fundamentals.csv"
 HISTORY_PATH = DATA_DIR / "sp500_sector_fundamentals_history.csv"
 SNAPSHOTS_PATH = DATA_DIR / "sp500_sector_fundamentals_snapshots.csv"
+FORWARD_PE_SEED_PATH = DATA_DIR / "sp500_sector_forward_pe_seed.csv"
 BANK_HISTORY_PATH = DATA_DIR / "financials_bank_regulatory_history.csv"
 META_PATH = DATA_DIR / "sp500_sector_fundamentals_meta.json"
 
@@ -80,7 +81,14 @@ def _data_stamp() -> tuple[int, ...]:
     """Return mtime_ns tuple of local data files so Streamlit cache auto-invalidates on CSV updates."""
     return tuple(
         p.stat().st_mtime_ns if p.exists() else 0
-        for p in (SUMMARY_PATH, HISTORY_PATH, SNAPSHOTS_PATH, BANK_HISTORY_PATH, META_PATH)
+        for p in (
+            SUMMARY_PATH,
+            HISTORY_PATH,
+            SNAPSHOTS_PATH,
+            FORWARD_PE_SEED_PATH,
+            BANK_HISTORY_PATH,
+            META_PATH,
+        )
     )
 
 
@@ -92,6 +100,24 @@ def _load_data_cached(_stamp: tuple[int, ...]):
     history = pd.read_csv(HISTORY_PATH) if HISTORY_PATH.exists() else pd.DataFrame()
     bank_history = pd.read_csv(BANK_HISTORY_PATH) if BANK_HISTORY_PATH.exists() else pd.DataFrame()
     snapshots = pd.read_csv(SNAPSHOTS_PATH) if SNAPSHOTS_PATH.exists() else pd.DataFrame()
+    if FORWARD_PE_SEED_PATH.exists():
+        try:
+            seed = pd.read_csv(FORWARD_PE_SEED_PATH)
+            if not seed.empty and {"as_of", "sector"}.issubset(seed.columns):
+                seed = seed.drop_duplicates(subset=["as_of", "sector"], keep="last")
+                if snapshots.empty or not {"as_of", "sector"}.issubset(snapshots.columns):
+                    snapshots = seed.sort_values(["as_of", "sector"]).reset_index(drop=True)
+                else:
+                    snapshots = snapshots.drop_duplicates(subset=["as_of", "sector"], keep="last")
+                    snapshots = (
+                        snapshots.set_index(["as_of", "sector"])
+                        .combine_first(seed.set_index(["as_of", "sector"]))
+                        .reset_index()
+                        .sort_values(["as_of", "sector"])
+                        .reset_index(drop=True)
+                    )
+        except Exception:
+            pass
     meta = {}
     if META_PATH.exists():
         try:
@@ -728,7 +754,7 @@ def render_sector_fundamentals() -> None:
     - **数据源**：{source_note}。
     - **Universe**：当前 S&P 500 成分股及其 GICS Sector；历史部分为 current-constituent backcast，存在 survivorship bias。
     - **完整财年门控**：年度历史与 5Y 区间仅纳入市值权重覆盖 ≥ 70% 且成分股覆盖 ≥ 50% 的完整财年，自动剔除尚未出完年报的半年度/少数非自然年样本。
-    - **P/E (TTM) / Forward P/E / PEG**：覆盖全部 11 个板块。P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时采用同口径 **Forward P/E ÷ Non-GAAP FY1→FY2 一致预期盈利增速(%)**（负增长板块留空）。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累。
+    - **P/E (TTM) / Forward P/E / PEG**：覆盖全部 11 个板块。P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时采用同口径 **Forward P/E ÷ Non-GAAP FY1→FY2 一致预期盈利增速(%)**（负增长板块留空）。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累；其中 `Information Technology` 与 `Communication Services` 的 Forward P/E 已补充 5Y 历史基准序列（`sp500_sector_forward_pe_seed.csv`，来源 MacroMicro 历史图表）并与后续快照自动合并。
     - **ERP (vs 10Y)**：股权风险溢价 = 盈利收益率 `(1 / P/E TTM)` − 10 年期美债收益率（`^TNX`）；5Y 历史区间对应各财年年末 10Y 美债利率。
     - **EV / Sales、EV / EBIT、EV / EBITDA、EV / FCF**：EV = Market Cap + Total Debt - Cash；FCF = Operating Cash Flow - Capex（Capex 按现金流出绝对值处理）。
     - **ROIC**：NOPAT / Invested Capital（Total Debt + Equity - Cash 口径）。

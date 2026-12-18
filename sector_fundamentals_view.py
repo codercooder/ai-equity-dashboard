@@ -229,7 +229,7 @@ def _history_range(
     return float(values.min()), float(values.max()), float(values.mean()), int(values.count())
 
 
-def _box_for_label(cx: float, width: float, lo: float = 2.0, hi: float = 158.0) -> tuple[float, float, float]:
+def _box_for_label(cx: float, width: float, lo: float = 1.5, hi: float = 158.5) -> tuple[float, float, float]:
     """Clamp a centered label box of given width within [lo, hi] and return (left, right, center_x)."""
     half = width / 2.0
     if cx - half < lo:
@@ -257,7 +257,7 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
     scale_high = max(high, current)
     span = scale_high - scale_low
 
-    x_min, x_max = 9.0, 151.0
+    x_min, x_max = 8.0, 152.0
     if not np.isfinite(span) or span <= 1e-12:
         x_low, x_high, x_avg, x_cur = 20.0, 140.0, 80.0, 80.0
     else:
@@ -271,14 +271,14 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
     pos_note = "位于5Y区间内"
     if current < low - 1e-12:
         ext_line = (
-            f'<line x1="{x_cur:.1f}" y1="26.5" x2="{x_low:.1f}" y2="26.5" '
-            'stroke="var(--sf-cur)" stroke-width="1.9" stroke-dasharray="2.8,1.9" opacity="0.9"/>'
+            f'<line x1="{x_cur:.1f}" y1="31.5" x2="{x_low:.1f}" y2="31.5" '
+            'stroke="var(--sf-cur)" stroke-width="2.1" stroke-dasharray="3.0,2.0" opacity="0.9"/>'
         )
         pos_note = "低于5Y最低"
     elif current > high + 1e-12:
         ext_line = (
-            f'<line x1="{x_high:.1f}" y1="26.5" x2="{x_cur:.1f}" y2="26.5" '
-            'stroke="var(--sf-cur)" stroke-width="1.9" stroke-dasharray="2.8,1.9" opacity="0.9"/>'
+            f'<line x1="{x_high:.1f}" y1="31.5" x2="{x_cur:.1f}" y2="31.5" '
+            'stroke="var(--sf-cur)" stroke-width="2.1" stroke-dasharray="3.0,2.0" opacity="0.9"/>'
         )
         pos_note = "高于5Y最高"
 
@@ -293,23 +293,23 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
             rel = current / abs(avg) - 1.0
             diff_tip = f"（较5Y均值 {rel:+.1%}）"
 
-    # Geometrically aligned SVG labels in spacious 160x50 (3.2:1) canvas:
-    # - Current (top lane, 15.0): flush start/end near edges, centered over x_cur in middle
-    # - Low (bottom lane, 13.0): flush start near left edge, centered directly at x_low otherwise
-    # - High (bottom lane, 13.0): right-aligned (text-anchor="end") directly to x_high
-    # - Avg (amber, 13.2): bottom lane at x_avg if clear, else top lane at/beside x_avg
-    w_cur = len(current_text) * 9.2 + 3.2
-    w_low = len(low_text) * 7.9 + 2.6
-    w_high = len(high_text) * 7.9 + 2.6
-    w_avg = len(avg_text) * 8.1 + 2.6
+    # Geometrically aligned SVG labels in tall 160x60 (2.67:1) canvas for maximum legibility:
+    # - Current (top lane, 18.0): flush start/end near edges, centered over x_cur in middle
+    # - Low (bottom lane, 14.6): flush start near left edge, centered directly at x_low otherwise
+    # - High (bottom lane, 14.6): right-aligned (text-anchor="end") directly to x_high
+    # - Avg (amber, 14.8): bottom lane at x_avg if clear, else top lane at/beside x_avg
+    w_cur = len(current_text) * 10.6 + 2.6
+    w_low = len(low_text) * 8.6 + 2.2
+    w_high = len(high_text) * 8.6 + 2.2
+    w_avg = len(avg_text) * 8.8 + 2.2
 
     if x_cur <= 22.0:
         cur_anchor = "start"
-        cur_tx = max(2.0, x_cur - 5.0)
+        cur_tx = max(1.5, x_cur - 5.0)
         cur_l, cur_r = cur_tx, cur_tx + w_cur
     elif x_cur >= 138.0:
         cur_anchor = "end"
-        cur_tx = min(158.0, x_cur + 5.0)
+        cur_tx = min(158.5, x_cur + 5.0)
         cur_l, cur_r = cur_tx - w_cur, cur_tx
     else:
         cur_anchor = "middle"
@@ -318,7 +318,7 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
     # Low label anchored tightly to x_low
     if x_low <= 20.0:
         low_anchor = "start"
-        low_tx = max(2.0, x_low - 5.0)
+        low_tx = max(1.5, x_low - 5.0)
         low_l, low_r = low_tx, low_tx + w_low
     else:
         low_anchor = "middle"
@@ -327,76 +327,76 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
     # High label always right-aligned to x_high (or flush right at the right edge)
     high_anchor = "end"
     high_pad = 5.0 if x_high >= 140.0 else 2.0
-    high_tx = min(158.0, max(2.0 + w_high, x_high + high_pad))
+    high_tx = min(158.5, max(1.5 + w_high, x_high + high_pad))
     high_l, high_r = high_tx - w_high, high_tx
 
     # If [x_low..x_high] is super tight, resolve cleanly without ever overlapping
-    if low_r + 2.5 > high_l:
-        if high_l - 2.5 - w_low >= 2.0:
+    if low_r + 2.0 > high_l:
+        if high_l - 2.0 - w_low >= 1.5:
             low_anchor = "end"
-            low_tx = high_l - 2.5
+            low_tx = high_l - 2.0
             low_l, low_r = low_tx - w_low, low_tx
         else:
             low_anchor = "start"
-            low_tx = 2.0
+            low_tx = 1.5
             low_l, low_r = low_tx, low_tx + w_low
             high_anchor = "start"
-            high_tx = min(158.0 - w_high, low_r + 3.0)
+            high_tx = min(158.5 - w_high, low_r + 2.5)
             high_l, high_r = high_tx, high_tx + w_high
 
     # Avg label tightly centered at x_avg: bottom lane first, then top lane (nudged if next to cur)
     avg_l, avg_r, avg_tx = _box_for_label(x_avg, w_avg)
     avg_svg_text = ""
-    if avg_l >= low_r + 2.0 and avg_r <= high_l - 2.0:
+    if avg_l >= low_r + 1.8 and avg_r <= high_l - 1.8:
         avg_svg_text = (
-            f'<text x="{avg_tx:.1f}" y="47.2" text-anchor="middle" '
-            f'fill="var(--sf-avg-lbl)" font-size="13.2" font-weight="750">{avg_text}</text>'
+            f'<text x="{avg_tx:.1f}" y="56.5" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="14.8" font-weight="750" letter-spacing="-0.25">{avg_text}</text>'
         )
-    elif (avg_r <= cur_l - 3.0) or (avg_l >= cur_r + 3.0):
+    elif (avg_r <= cur_l - 2.5) or (avg_l >= cur_r + 2.5):
         avg_svg_text = (
-            f'<text x="{avg_tx:.1f}" y="13.5" text-anchor="middle" '
-            f'fill="var(--sf-avg-lbl)" font-size="13.2" font-weight="750">{avg_text}</text>'
+            f'<text x="{avg_tx:.1f}" y="16.0" text-anchor="middle" '
+            f'fill="var(--sf-avg-lbl)" font-size="14.8" font-weight="750" letter-spacing="-0.25">{avg_text}</text>'
         )
     else:
-        right_l = cur_r + 3.2
-        left_r = cur_l - 3.2
-        can_right = right_l + w_avg <= 158.0
-        can_left = left_r - w_avg >= 2.0
+        right_l = cur_r + 2.5
+        left_r = cur_l - 2.5
+        can_right = right_l + w_avg <= 158.5
+        can_left = left_r - w_avg >= 1.5
         if can_right and (not can_left or x_avg >= x_cur):
             avg_svg_text = (
-                f'<text x="{right_l:.1f}" y="13.5" text-anchor="start" '
-                f'fill="var(--sf-avg-lbl)" font-size="13.2" font-weight="750">{avg_text}</text>'
+                f'<text x="{right_l:.1f}" y="16.0" text-anchor="start" '
+                f'fill="var(--sf-avg-lbl)" font-size="14.8" font-weight="750" letter-spacing="-0.25">{avg_text}</text>'
             )
         elif can_left:
             avg_svg_text = (
-                f'<text x="{left_r:.1f}" y="13.5" text-anchor="end" '
-                f'fill="var(--sf-avg-lbl)" font-size="13.2" font-weight="750">{avg_text}</text>'
+                f'<text x="{left_r:.1f}" y="16.0" text-anchor="end" '
+                f'fill="var(--sf-avg-lbl)" font-size="14.8" font-weight="750" letter-spacing="-0.25">{avg_text}</text>'
             )
 
-    diamond = f"{x_avg:.1f},22.1 {x_avg + 4.4:.1f},26.5 {x_avg:.1f},30.9 {x_avg - 4.4:.1f},26.5"
+    diamond = f"{x_avg:.1f},26.7 {x_avg + 4.8:.1f},31.5 {x_avg:.1f},36.3 {x_avg - 4.8:.1f},31.5"
 
     svg = (
-        '<svg class="sf-range" viewBox="0 0 160 50" role="img" '
+        '<svg class="sf-range" viewBox="0 0 160 60" role="img" '
         'aria-label="Current value vs 5-year range">'
         # Top lane: bold blue current value directly above blue dot
-        f'<text x="{cur_tx:.1f}" y="13.5" text-anchor="{cur_anchor}" '
-        f'fill="var(--sf-cur)" font-size="15.0" font-weight="800">{current_text}</text>'
+        f'<text x="{cur_tx:.1f}" y="16.0" text-anchor="{cur_anchor}" '
+        f'fill="var(--sf-cur)" font-size="18.0" font-weight="800" letter-spacing="-0.3">{current_text}</text>'
         # Track rail, optional dashed out-of-range extension, solid 5Y range bar
-        '<line x1="5" y1="26.5" x2="155" y2="26.5" stroke="var(--sf-rail)" stroke-width="1.9" stroke-linecap="round"/>'
+        '<line x1="5" y1="31.5" x2="155" y2="31.5" stroke="var(--sf-rail)" stroke-width="2.1" stroke-linecap="round"/>'
         f'{ext_line}'
-        f'<line x1="{x_low:.1f}" y1="26.5" x2="{x_high:.1f}" y2="26.5" stroke="var(--sf-rng-bar)" stroke-width="3.2" stroke-linecap="round"/>'
-        f'<line x1="{x_low:.1f}" y1="22.3" x2="{x_low:.1f}" y2="30.7" stroke="var(--sf-rng-tick)" stroke-width="1.8" stroke-linecap="round"/>'
-        f'<line x1="{x_high:.1f}" y1="22.3" x2="{x_high:.1f}" y2="30.7" stroke="var(--sf-rng-tick)" stroke-width="1.8" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="31.5" x2="{x_high:.1f}" y2="31.5" stroke="var(--sf-rng-bar)" stroke-width="3.6" stroke-linecap="round"/>'
+        f'<line x1="{x_low:.1f}" y1="26.8" x2="{x_low:.1f}" y2="36.2" stroke="var(--sf-rng-tick)" stroke-width="2.0" stroke-linecap="round"/>'
+        f'<line x1="{x_high:.1f}" y1="26.8" x2="{x_high:.1f}" y2="36.2" stroke="var(--sf-rng-tick)" stroke-width="2.0" stroke-linecap="round"/>'
         # Orange 5Y avg diamond
-        f'<polygon points="{diamond}" fill="var(--sf-avg)" stroke="var(--sf-halo)" stroke-width="0.9"/>'
+        f'<polygon points="{diamond}" fill="var(--sf-avg)" stroke="var(--sf-halo)" stroke-width="1.0"/>'
         # Sky-blue current marker
-        f'<line x1="{x_cur:.1f}" y1="18.8" x2="{x_cur:.1f}" y2="34.2" stroke="var(--sf-cur)" stroke-width="2.0" stroke-linecap="round"/>'
-        f'<circle cx="{x_cur:.1f}" cy="26.5" r="3.8" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.0"/>'
+        f'<line x1="{x_cur:.1f}" y1="22.5" x2="{x_cur:.1f}" y2="40.5" stroke="var(--sf-cur)" stroke-width="2.2" stroke-linecap="round"/>'
+        f'<circle cx="{x_cur:.1f}" cy="31.5" r="4.2" fill="var(--sf-cur)" stroke="var(--sf-halo)" stroke-width="1.1"/>'
         # Bottom lane: low snugly at x_low, high right-aligned to x_high
-        f'<text x="{low_tx:.1f}" y="47.2" text-anchor="{low_anchor}" '
-        f'fill="var(--sf-lbl)" font-size="13.0" font-weight="700">{low_text}</text>'
-        f'<text x="{high_tx:.1f}" y="47.2" text-anchor="{high_anchor}" '
-        f'fill="var(--sf-lbl)" font-size="13.0" font-weight="700">{high_text}</text>'
+        f'<text x="{low_tx:.1f}" y="56.5" text-anchor="{low_anchor}" '
+        f'fill="var(--sf-lbl)" font-size="14.6" font-weight="700" letter-spacing="-0.25">{low_text}</text>'
+        f'<text x="{high_tx:.1f}" y="56.5" text-anchor="{high_anchor}" '
+        f'fill="var(--sf-lbl)" font-size="14.6" font-weight="700" letter-spacing="-0.25">{high_text}</text>'
         f'{avg_svg_text}'
         '</svg>'
     )
@@ -540,31 +540,31 @@ def render_fundamentals_matrix(
     [data-testid="stMainBlockContainer"]{
       padding-top:0.55rem !important;
       padding-bottom:0.6rem !important;
-      padding-left:1rem !important;
-      padding-right:1rem !important;
+      padding-left:0.6rem !important;
+      padding-right:0.6rem !important;
       max-width:100% !important;
     }
     .sf-theme-root{width:100%;max-width:100%}
 
     .sf-legend-bar{
       display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;
-      padding:7px 12px;margin:0 0 7px 0;
+      padding:8px 12px;margin:0 0 8px 0;
       background:var(--sf-legend-bg);border:1px solid var(--sf-border);border-radius:8px;
-      color:var(--sf-legend-fg);font-size:12px;line-height:1.3;
+      color:var(--sf-legend-fg);font-size:12.5px;line-height:1.3;
     }
-    .sf-title-inline{font-size:15px;font-weight:800;color:var(--sf-hdr-fg);letter-spacing:-0.01em;white-space:nowrap}
+    .sf-title-inline{font-size:16px;font-weight:800;color:var(--sf-hdr-fg);letter-spacing:-0.01em;white-space:nowrap}
     .sf-legend-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
     .sf-legend-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-    .sf-meta-pills{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11.5px;color:var(--sf-lbl)}
+    .sf-meta-pills{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--sf-lbl)}
     .sf-meta-pill{
       padding:2px 8px;border-radius:999px;
       background:var(--sf-badge-bg);color:var(--sf-metric-fg);font-weight:600;
       font-variant-numeric:tabular-nums;white-space:nowrap;
     }
-    .sf-dot-cur{width:8px;height:8px;border-radius:50%;background:var(--sf-cur);display:inline-block;box-shadow:0 0 0 2px var(--sf-cur-ring)}
-    .sf-dot-avg{width:7.5px;height:7.5px;background:var(--sf-avg);display:inline-block;transform:rotate(45deg)}
-    .sf-bar-rng{width:15px;height:3px;border-radius:2px;background:var(--sf-rng-bar);display:inline-block}
-    .sf-bar-ext{width:15px;height:0;border-top:2px dashed var(--sf-cur);display:inline-block}
+    .sf-dot-cur{width:8.5px;height:8.5px;border-radius:50%;background:var(--sf-cur);display:inline-block;box-shadow:0 0 0 2px var(--sf-cur-ring)}
+    .sf-dot-avg{width:8px;height:8px;background:var(--sf-avg);display:inline-block;transform:rotate(45deg)}
+    .sf-bar-rng{width:16px;height:3px;border-radius:2px;background:var(--sf-rng-bar);display:inline-block}
+    .sf-bar-ext{width:16px;height:0;border-top:2px dashed var(--sf-cur);display:inline-block}
 
     .sf-matrix-wrap{
       overflow-x:auto;max-width:100%;width:100%;
@@ -577,10 +577,10 @@ def render_fundamentals_matrix(
       border-collapse:separate;border-spacing:0;
       width:100% !important;min-width:0 !important;max-width:100% !important;
       table-layout:fixed !important;margin:0 !important;
-      font-size:12px;color:var(--sf-metric-fg);background:var(--sf-surface);
+      font-size:13px;color:var(--sf-metric-fg);background:var(--sf-surface);
     }
     .sf-matrix th,.sf-matrix td{
-      padding:5px 5px;
+      padding:6px 3px;
       border-bottom:1px solid var(--sf-grid-h);
       border-right:1px solid var(--sf-grid-v);
       text-align:center;vertical-align:middle;
@@ -588,24 +588,24 @@ def render_fundamentals_matrix(
     .sf-matrix thead th{
       position:sticky;top:0;z-index:2;
       background:var(--sf-hdr-bg);color:var(--sf-hdr-fg);
-      font-weight:700;font-size:12px;line-height:1.22;
-      padding:8px 4px;
+      font-weight:700;font-size:13px;line-height:1.22;
+      padding:9px 3px;
       border-bottom:1px solid var(--sf-hdr-border);
       word-break:normal;overflow-wrap:break-word;
     }
     .sf-matrix th.sf-metric{
       position:sticky;left:0;z-index:3;text-align:left;
-      width:98px;min-width:94px;max-width:104px;
-      padding:8px 5px 8px 10px;
+      width:102px;min-width:98px;max-width:108px;
+      padding:9px 5px 9px 10px;
       background:var(--sf-hdr-bg);color:var(--sf-hdr-fg);
       border-right:1px solid var(--sf-hdr-border);
-      white-space:nowrap;font-size:12px;
+      white-space:nowrap;font-size:13px;
     }
     .sf-matrix td.sf-metric{
       position:sticky;left:0;z-index:1;text-align:left;
-      width:98px;min-width:94px;max-width:104px;
-      padding:5px 5px 5px 10px;
-      font-weight:650;font-size:11.5px;line-height:1.25;
+      width:102px;min-width:98px;max-width:108px;
+      padding:6px 5px 6px 10px;
+      font-weight:650;font-size:12.5px;line-height:1.25;
       color:var(--sf-metric-fg);
       background:var(--sf-metric-bg);
       white-space:normal;word-break:break-word;
@@ -618,18 +618,18 @@ def render_fundamentals_matrix(
 
     .sf-matrix tr.sf-group td{
       background:var(--sf-group-bg);
-      color:var(--sf-group-fg);font-weight:750;font-size:12.5px;line-height:1.3;letter-spacing:0.02em;
-      text-align:left;padding:6px 10px;
+      color:var(--sf-group-fg);font-weight:750;font-size:13.5px;line-height:1.3;letter-spacing:0.02em;
+      text-align:left;padding:7px 10px;
       border-left:3px solid var(--sf-group-accent);
       border-bottom:1px solid var(--sf-group-border);
     }
     .sf-cell{min-width:0;padding:0;line-height:1}
-    .sf-cell-single{display:flex;align-items:center;justify-content:center;min-height:50px;padding:0}
+    .sf-cell-single{display:flex;align-items:center;justify-content:center;min-height:60px;padding:0}
     .sf-head{display:flex;align-items:baseline;justify-content:center;gap:3px;margin-bottom:0}
-    .sf-current{font-size:14.5px;font-weight:800;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
-    .sf-range{display:block;width:100%;height:50px;overflow:visible}
-    .sf-cell-empty{color:var(--sf-empty);font-size:12px;line-height:1.2;padding:6px 0}
-    .sf-no-history{font-size:9.5px;color:var(--sf-lbl);margin-top:1px}
+    .sf-current{font-size:16px;font-weight:800;color:var(--sf-cur);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
+    .sf-range{display:block;width:100%;height:60px;overflow:visible}
+    .sf-cell-empty{color:var(--sf-empty);font-size:13px;line-height:1.2;padding:6px 0}
+    .sf-no-history{font-size:10px;color:var(--sf-lbl);margin-top:1px}
     </style>
     """
 

@@ -1,12 +1,12 @@
 {
   "as_of": "2026-12-22",
-  "generated_at_utc": "2026-12-22T03:29:34.623013+00:00",
+  "generated_at_utc": "2026-12-22T03:47:25.571594+00:00",
   "tnx_10y_yield": 0.0501,
   "overview": {
     "ytd_year": 2026,
     "ytd_as_of": "2026-12-21",
     "sp500_total_market_cap_b": 65769.56,
-    "sp500_total_net_income_b": 2798.95
+    "sp500_total_net_income_b": 2803.26
   },
   "source": "S&P 500 constituents from Wikipedia; company financial statements, consensus forward multiples, market cap and prices from Yahoo Finance via yfinance; 10Y Treasury yield (^TNX) for ERP; bank regulatory ratios from the FDIC BankFind Suite API",
   "universe_method": "Current S&P 500 constituents backcast to their complete annual financial history",

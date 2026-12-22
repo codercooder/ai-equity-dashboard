@@ -921,6 +921,7 @@ def extract_company(ticker: str, sector_name: str, prices: pd.DataFrame) -> dict
                 "sector": sector_name,
                 "year": int(pd.Timestamp(d).year),
                 "market_cap": mcap_y,
+                "shares": shares_y,
                 "revenue": rev,
                 "net_income": ni,
                 "ebitda": ebitda_y,
@@ -1307,7 +1308,7 @@ def download_prices(tickers: list[str]) -> pd.DataFrame:
         chunk = tickers[i : i + 100]
         data = yf.download(
             chunk,
-            period="6y",
+            period="7y",
             interval="1d",
             auto_adjust=False,
             progress=False,
@@ -1353,6 +1354,21 @@ def _dedupe_dual_class(
     return out
 
 
+def _year_end_close(price_series: pd.Series, year: int) -> float:
+    """Return December year-end close for a given calendar year, else NaN."""
+    if price_series is None or price_series.empty:
+        return np.nan
+    s = pd.to_numeric(price_series, errors="coerce").dropna().sort_index()
+    if s.empty:
+        return np.nan
+    s.index = pd.to_datetime(s.index).tz_localize(None)
+    yr_s = s.loc[s.index.year == int(year)]
+    if yr_s.empty or int(pd.Timestamp(yr_s.index[-1]).month) < 12:
+        return np.nan
+    px = finite(yr_s.iloc[-1])
+    return px if np.isfinite(px) and px > 0 else np.nan
+
+
 def _compute_ytd_return(
     price_series: pd.Series,
     ref_latest_dt: pd.Timestamp | None = None,
@@ -1371,28 +1387,44 @@ def _compute_ytd_return(
     if ref_latest_dt is not None and (pd.Timestamp(ref_latest_dt) - last_dt).days > 14:
         return np.nan
     ytd_year = int(pd.Timestamp(ref_latest_dt).year) if ref_latest_dt is not None else int(last_dt.year)
-    prev_s = s.loc[s.index.year == ytd_year - 1]
-    if prev_s.empty:
-        return np.nan
-    # Require a valid December close in the prior year so mid-year IPOs/spinoffs aren't distorted
-    if int(pd.Timestamp(prev_s.index[-1]).month) < 12:
-        return np.nan
-    base_px = finite(prev_s.iloc[-1])
+    base_px = _year_end_close(s, ytd_year - 1)
     if not (np.isfinite(base_px) and base_px > 0):
         return np.nan
     ret = last_px / base_px - 1.0
     return float(ret) if -0.98 <= ret <= 15.0 else np.nan
 
 
+def _summarize_year_map(yr_map: dict[str, float]) -> tuple[float, float, float, int, str]:
+    """Return (avg, low, high, count, compact_json) for a {year_str: float} dict."""
+    clean = {
+        str(k): round(float(v), 4)
+        for k, v in sorted(yr_map.items(), key=lambda kv: int(kv[0]))
+        if np.isfinite(finite(v))
+    }
+    if not clean:
+        return np.nan, np.nan, np.nan, 0, "{}"
+    vals = list(clean.values())
+    return (
+        float(np.mean(vals)),
+        float(np.min(vals)),
+        float(np.max(vals)),
+        int(len(vals)),
+        json.dumps(clean, ensure_ascii=False, separators=(",", ":")),
+    )
+
+
 def _compute_sector_overview(
     current_rows: list[dict],
+    history_rows: list[dict],
+    hist_df: pd.DataFrame,
     prices: pd.DataFrame,
     security_map: dict[str, str],
 ) -> tuple[dict[str, dict], dict]:
-    """Compute S&P 500 sector weight, TTM earnings share, sector YTD return, and top 3 YTD stocks."""
+    """Compute S&P 500 sector weight, TTM earnings share, sector YTD, 5Y histories, and top/bottom 3 YTD stocks."""
     ref_latest_dt: pd.Timestamp | None = None
     if isinstance(prices, pd.DataFrame) and not prices.empty:
         ref_latest_dt = pd.Timestamp(prices.index.max()).tz_localize(None)
+    ytd_year = int(ref_latest_dt.year) if ref_latest_dt is not None else datetime.now(timezone.utc).year
 
     for r in current_rows:
         t = str(r.get("ticker") or "")
@@ -1427,6 +1459,71 @@ def _compute_sector_overview(
     sp500_total_cap = float(sum(sec_caps.values()))
     sp500_total_ni = float(sum(sec_nis.values()))
 
+    # 1) 5Y historical S&P 500 weights (prior 5 calendar year-ends using split-adjusted year-end close * shares)
+    hist_shares_by_ticker: dict[str, dict[int, float]] = {}
+    for hr in history_rows:
+        t = str(hr.get("ticker") or "")
+        yr = hr.get("year")
+        sh = finite(hr.get("shares"))
+        if t and yr is not None and np.isfinite(sh) and sh > 0:
+            hist_shares_by_ticker.setdefault(t, {})[int(yr)] = sh
+
+    weight_hist_by_sec: dict[str, dict[str, float]] = {sec: {} for sec in SECTOR_ORDER}
+    prior_5_years = list(range(ytd_year - 5, ytd_year))
+    if isinstance(prices, pd.DataFrame) and not prices.empty:
+        for yr in prior_5_years:
+            sec_ye_caps: dict[str, float] = {sec: 0.0 for sec in SECTOR_ORDER}
+            valid_n = 0
+            for r in cap_rows:
+                t = str(r.get("ticker") or "")
+                sec = str(r.get("sector") or "")
+                if sec not in sec_ye_caps or t not in prices.columns:
+                    continue
+                px_ye = _year_end_close(prices[t], yr)
+                if not np.isfinite(px_ye):
+                    continue
+                sh_map = hist_shares_by_ticker.get(t, {})
+                if yr in sh_map:
+                    sh_ye = sh_map[yr]
+                elif sh_map:
+                    nearest_yr = min(sh_map.keys(), key=lambda y: abs(y - yr))
+                    sh_ye = sh_map[nearest_yr]
+                else:
+                    sh_ye = finite(r.get("shares"))
+                if np.isfinite(sh_ye) and sh_ye > 0:
+                    sec_ye_caps[sec] += sh_ye * px_ye
+                    valid_n += 1
+            tot_ye_cap = float(sum(sec_ye_caps.values()))
+            if valid_n >= 400 and tot_ye_cap > 0 and all(sec_ye_caps[s] > 0 for s in SECTOR_ORDER):
+                for sec in SECTOR_ORDER:
+                    weight_hist_by_sec[sec][str(yr)] = sec_ye_caps[sec] / tot_ye_cap
+
+    # 2) Historical earnings share across complete fiscal years where all 11 sectors passed coverage gates
+    earn_hist_by_sec: dict[str, dict[str, float]] = {sec: {} for sec in SECTOR_ORDER}
+    if isinstance(hist_df, pd.DataFrame) and not hist_df.empty and {"year", "sector"}.issubset(hist_df.columns):
+        complete_all_years = sorted(
+            int(yr)
+            for yr, grp in hist_df.groupby("year")
+            if grp["sector"].nunique() == len(SECTOR_ORDER)
+        )[-5:]
+        for yr in complete_all_years:
+            yr_rows = [r for r in history_rows if r.get("year") == yr]
+            yr_ni_rows = [
+                r
+                for r in _dedupe_dual_class(yr_rows, ("market_cap", "net_income"))
+                if np.isfinite(finite(r.get("market_cap")))
+                and finite(r.get("market_cap")) > 0
+                and np.isfinite(finite(r.get("net_income")))
+            ]
+            sec_yr_nis = {
+                sec: float(sum(finite(r["net_income"]) for r in yr_ni_rows if r.get("sector") == sec))
+                for sec in SECTOR_ORDER
+            }
+            tot_yr_ni = float(sum(sec_yr_nis.values()))
+            if tot_yr_ni > 0:
+                for sec in SECTOR_ORDER:
+                    earn_hist_by_sec[sec][str(yr)] = sec_yr_nis[sec] / tot_yr_ni
+
     overview_by_sector: dict[str, dict] = {}
     for sec in SECTOR_ORDER:
         sp500_weight = safe_div(sec_caps[sec], sp500_total_cap) if sp500_total_cap > 0 else np.nan
@@ -1438,6 +1535,16 @@ def _compute_sector_overview(
             if isinstance(prices, pd.DataFrame) and etf_ticker in prices.columns
             else np.nan
         )
+
+        # 3) 5Y historical annual returns from SPDR Select Sector ETF (zero survivorship bias)
+        ytd_hist_map: dict[str, float] = {}
+        if isinstance(prices, pd.DataFrame) and etf_ticker in prices.columns:
+            etf_s = prices[etf_ticker]
+            for yr in prior_5_years:
+                px_end = _year_end_close(etf_s, yr)
+                px_prev = _year_end_close(etf_s, yr - 1)
+                if np.isfinite(px_end) and np.isfinite(px_prev) and px_prev > 0:
+                    ytd_hist_map[str(yr)] = px_end / px_prev - 1.0
 
         sec_ytd_rows = [
             r
@@ -1461,10 +1568,14 @@ def _compute_sector_overview(
         else:
             sector_ytd = etf_ytd
 
-        ranked = sorted(
+        ranked_desc = sorted(
             sec_ytd_rows,
             key=lambda r: finite(r["ytd_return"]),
             reverse=True,
+        )
+        ranked_asc = sorted(
+            sec_ytd_rows,
+            key=lambda r: finite(r["ytd_return"]),
         )
         top3 = [
             {
@@ -1472,22 +1583,50 @@ def _compute_sector_overview(
                 "name": str(r.get("security") or r["ticker"]),
                 "ytd": round(float(r["ytd_return"]), 4),
             }
-            for r in ranked[:3]
+            for r in ranked_desc[:3]
         ]
+        bottom3 = [
+            {
+                "ticker": str(r["ticker"]),
+                "name": str(r.get("security") or r["ticker"]),
+                "ytd": round(float(r["ytd_return"]), 4),
+            }
+            for r in ranked_asc[:3]
+        ]
+
+        w_avg, w_lo, w_hi, w_n, w_json = _summarize_year_map(weight_hist_by_sec[sec])
+        e_avg, e_lo, e_hi, e_n, e_json = _summarize_year_map(earn_hist_by_sec[sec])
+        y_avg, y_lo, y_hi, y_n, y_json = _summarize_year_map(ytd_hist_map)
 
         overview_by_sector[sec] = {
             "sp500_weight": sp500_weight,
+            "sp500_weight_5y_avg": w_avg,
+            "sp500_weight_5y_low": w_lo,
+            "sp500_weight_5y_high": w_hi,
+            "sp500_weight_history_years": w_n,
+            "sp500_weight_history_json": w_json,
             "earnings_share": earnings_share,
+            "earnings_share_5y_avg": e_avg,
+            "earnings_share_5y_low": e_lo,
+            "earnings_share_5y_high": e_hi,
+            "earnings_share_history_years": e_n,
+            "earnings_share_history_json": e_json,
             "sector_ytd_return": sector_ytd,
+            "sector_ytd_5y_avg": y_avg,
+            "sector_ytd_5y_low": y_lo,
+            "sector_ytd_5y_high": y_hi,
+            "sector_ytd_history_years": y_n,
+            "sector_ytd_history_json": y_json,
             "sector_etf_ticker": etf_ticker,
             "sector_etf_ytd_return": etf_ytd,
             "sector_market_cap_b": sec_caps[sec] / 1e9 if sec_caps[sec] > 0 else np.nan,
             "sector_net_income_b": sec_nis[sec] / 1e9 if np.isfinite(sec_nis[sec]) else np.nan,
             "top3_ytd_json": json.dumps(top3, ensure_ascii=False, separators=(",", ":")),
+            "bottom3_ytd_json": json.dumps(bottom3, ensure_ascii=False, separators=(",", ":")),
         }
 
     overview_meta = {
-        "ytd_year": int(ref_latest_dt.year) if ref_latest_dt is not None else None,
+        "ytd_year": ytd_year,
         "ytd_as_of": ref_latest_dt.strftime("%Y-%m-%d") if ref_latest_dt is not None else None,
         "sp500_total_market_cap_b": round(sp500_total_cap / 1e9, 2) if sp500_total_cap > 0 else None,
         "sp500_total_net_income_b": round(sp500_total_ni / 1e9, 2) if sp500_total_ni > 0 else None,
@@ -1801,11 +1940,6 @@ def main():
 
     # Phase 2: enrich forward multiples AFTER all statements succeed
     _enrich_forward_metrics(current_rows)
-    overview_by_sector, overview_meta = _compute_sector_overview(
-        current_rows,
-        prices,
-        security_map,
-    )
 
     sector_cap_maps: dict[str, dict[str, float]] = {}
     sector_total_caps: dict[str, float] = {}
@@ -1878,6 +2012,13 @@ def main():
                 print(f"WARN {sector_name}: no complete history years; preserved prior history")
 
     hist_df = pd.DataFrame(annual_out)
+    overview_by_sector, overview_meta = _compute_sector_overview(
+        current_rows,
+        history_rows,
+        hist_df,
+        prices,
+        security_map,
+    )
     metric_cols = [
         "pe_ttm",
         "forward_pe",
@@ -1947,8 +2088,8 @@ def main():
                 prev_dict = prev_sec.iloc[0].to_dict()
                 ov_fresh = overview_by_sector.get(sector_name, {})
                 for ov_k, ov_v in ov_fresh.items():
-                    if ov_k == "top3_ytd_json":
-                        if ov_v and ov_v != "[]":
+                    if ov_k.endswith("_json"):
+                        if ov_v and ov_v not in ("[]", "{}"):
                             prev_dict[ov_k] = ov_v
                     elif ov_k == "sector_etf_ticker":
                         if ov_v:

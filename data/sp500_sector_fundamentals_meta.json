@@ -1,27 +1,33 @@
 {
-  "as_of": "2026-12-17",
-  "generated_at_utc": "2026-12-17T16:33:03.638586+00:00",
-  "tnx_10y_yield": 0.04971,
+  "as_of": "2026-12-22",
+  "generated_at_utc": "2026-12-22T03:25:09.471434+00:00",
+  "tnx_10y_yield": 0.0501,
+  "overview": {
+    "ytd_year": 2026,
+    "ytd_as_of": "2026-12-21",
+    "sp500_total_market_cap_b": 65769.56,
+    "sp500_total_net_income_b": null
+  },
   "source": "S&P 500 constituents from Wikipedia; company financial statements, consensus forward multiples, market cap and prices from Yahoo Finance via yfinance; 10Y Treasury yield (^TNX) for ERP; bank regulatory ratios from the FDIC BankFind Suite API",
   "universe_method": "Current S&P 500 constituents backcast to their complete annual financial history",
   "companies_requested": 503,
   "companies_processed": 503,
   "preserved_sectors": [],
-  "snapshot_dates_count": 4,
+  "snapshot_dates_count": 5,
   "history_window": "latest up to 5 complete fiscal years (>= 70% sector market-cap weight and >= 50% constituent coverage)",
   "excluded_incomplete_years": {
     "Information Technology": [
       {
         "year": 2026,
         "core_constituents": 36,
-        "weight_coverage": 0.719,
+        "weight_coverage": 0.7182,
         "constituent_coverage": 0.4737
       },
       {
         "year": 2022,
-        "core_constituents": 39,
-        "weight_coverage": 0.2799,
-        "constituent_coverage": 0.5132
+        "core_constituents": 31,
+        "weight_coverage": 0.1665,
+        "constituent_coverage": 0.4079
       },
       {
         "year": 2021,
@@ -33,9 +39,9 @@
     "Communication Services": [
       {
         "year": 2026,
-        "core_constituents": 6,
-        "weight_coverage": 0.0338,
-        "constituent_coverage": 0.2727
+        "core_constituents": 5,
+        "weight_coverage": 0.0121,
+        "constituent_coverage": 0.2273
       },
       {
         "year": 2021,
@@ -48,7 +54,7 @@
       {
         "year": 2026,
         "core_constituents": 16,
-        "weight_coverage": 0.1566,
+        "weight_coverage": 0.152,
         "constituent_coverage": 0.3333
       },
       {
@@ -61,15 +67,15 @@
     "Consumer Staples": [
       {
         "year": 2026,
-        "core_constituents": 16,
-        "weight_coverage": 0.5901,
-        "constituent_coverage": 0.4848
+        "core_constituents": 15,
+        "weight_coverage": 0.4692,
+        "constituent_coverage": 0.4545
       },
       {
         "year": 2022,
-        "core_constituents": 16,
-        "weight_coverage": 0.3976,
-        "constituent_coverage": 0.4848
+        "core_constituents": 15,
+        "weight_coverage": 0.3928,
+        "constituent_coverage": 0.4545
       },
       {
         "year": 2021,
@@ -82,7 +88,7 @@
       {
         "year": 2026,
         "core_constituents": 6,
-        "weight_coverage": 0.0601,
+        "weight_coverage": 0.0604,
         "constituent_coverage": 0.1017
       },
       {
@@ -96,7 +102,7 @@
       {
         "year": 2026,
         "core_constituents": 12,
-        "weight_coverage": 0.1489,
+        "weight_coverage": 0.1469,
         "constituent_coverage": 0.1446
       },
       {
@@ -109,9 +115,9 @@
     "Materials": [
       {
         "year": 2026,
-        "core_constituents": 2,
-        "weight_coverage": 0.0771,
-        "constituent_coverage": 0.0833
+        "core_constituents": 1,
+        "weight_coverage": 0.0172,
+        "constituent_coverage": 0.0417
       },
       {
         "year": 2021,
@@ -132,7 +138,7 @@
       {
         "year": 2026,
         "core_constituents": 1,
-        "weight_coverage": 0.0205,
+        "weight_coverage": 0.0204,
         "constituent_coverage": 0.0333
       },
       {
@@ -154,7 +160,7 @@
       {
         "year": 2026,
         "core_constituents": 4,
-        "weight_coverage": 0.1186,
+        "weight_coverage": 0.1193,
         "constituent_coverage": 0.0519
       },
       {

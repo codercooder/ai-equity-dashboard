@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -405,7 +406,94 @@ def _range_cell(current, history_range, kind: str, extra_tip: str = "") -> str:
         f"当前现值: {current_text}{diff_tip}{extra_tip} · {pos_note} | "
         f"5Y低: {low_text} | 5Y均: {avg_text} | 5Y高: {high_text} | 观测期数: {count}"
     )
-    return f'<div class="sf-cell" title="{title}">{svg}</div>'
+    return f'<div class="sf-cell" title="{html.escape(title, quote=True)}">{svg}</div>'
+
+
+def _fmt_usd_b(val_b) -> str:
+    if val_b is None or pd.isna(val_b):
+        return "—"
+    v = float(val_b)
+    if not np.isfinite(v):
+        return "—"
+    if abs(v) >= 1000.0:
+        return f"${v / 1000.0:.2f}T"
+    return f"${v:.0f}B"
+
+
+def _share_bar_cell(value, max_val: float, bar_color: str, tip: str = "") -> str:
+    if value is None or pd.isna(value):
+        return '<div class="sf-cell-empty">—</div>'
+    v = float(value)
+    if not np.isfinite(v):
+        return '<div class="sf-cell-empty">—</div>'
+    pct_w = max(3.0, min(100.0, (v / max_val) * 100.0)) if max_val > 0 and v > 0 else 0.0
+    val_text = f"{v:.1%}"
+    safe_tip = html.escape(tip or val_text, quote=True)
+    return (
+        f'<div class="sf-cell sf-share-cell" title="{safe_tip}">'
+        f'<div class="sf-share-val">{val_text}</div>'
+        '<div class="sf-share-track">'
+        f'<div class="sf-share-fill" style="width:{pct_w:.1f}%;background:{bar_color}"></div>'
+        '</div>'
+        '</div>'
+    )
+
+
+def _ytd_pill_cell(value, tip: str = "") -> str:
+    if value is None or pd.isna(value):
+        return '<div class="sf-cell-empty">—</div>'
+    v = float(value)
+    if not np.isfinite(v):
+        return '<div class="sf-cell-empty">—</div>'
+    cls = "sf-ytd-pos" if v > 0.0005 else ("sf-ytd-neg" if v < -0.0005 else "sf-ytd-flat")
+    text = f"{v:+.1%}"
+    safe_tip = html.escape(tip or f"年内涨跌幅: {text}", quote=True)
+    return (
+        f'<div class="sf-cell sf-ytd-cell" title="{safe_tip}">'
+        f'<span class="sf-ytd-pill {cls}">{text}</span>'
+        '</div>'
+    )
+
+
+def _top3_ytd_cell(raw_json, ytd_year: int | None = None) -> str:
+    if raw_json is None or (isinstance(raw_json, float) and pd.isna(raw_json)):
+        return '<div class="sf-cell-empty">—</div>'
+    try:
+        items = json.loads(str(raw_json)) if not isinstance(raw_json, list) else raw_json
+    except Exception:
+        return '<div class="sf-cell-empty">—</div>'
+    if not isinstance(items, list) or not items:
+        return '<div class="sf-cell-empty">—</div>'
+
+    rows_html = []
+    tip_lines = [f"{ytd_year or ''}年内板块领涨 Top 3：".strip()]
+    for idx, item in enumerate(items[:3], start=1):
+        if not isinstance(item, dict):
+            continue
+        tkr = str(item.get("ticker") or "").strip()
+        name = str(item.get("name") or tkr).strip()
+        ytd = item.get("ytd")
+        try:
+            ytd_f = float(ytd)
+        except Exception:
+            continue
+        if not tkr or not np.isfinite(ytd_f):
+            continue
+        cls = "sf-ret-pos" if ytd_f > 0.0005 else ("sf-ret-neg" if ytd_f < -0.0005 else "sf-ret-flat")
+        ret_str = f"{ytd_f:+.1%}"
+        rows_html.append(
+            '<div class="sf-top3-row">'
+            f'<span class="sf-top3-tkr">{html.escape(tkr)}</span>'
+            f'<span class="sf-top3-ret {cls}">{ret_str}</span>'
+            '</div>'
+        )
+        tip_lines.append(f"{idx}. {tkr} ({name}): {ret_str}")
+
+    if not rows_html:
+        return '<div class="sf-cell-empty">—</div>'
+
+    safe_tip = "&#10;".join(html.escape(line, quote=True) for line in tip_lines)
+    return f'<div class="sf-cell sf-top3-list" title="{safe_tip}">{"".join(rows_html)}</div>'
 
 
 def render_fundamentals_matrix(
@@ -415,6 +503,7 @@ def render_fundamentals_matrix(
     snapshots: pd.DataFrame | None = None,
     meta_pills: list[str] | None = None,
     tnx_10y: float | None = None,
+    overview_meta: dict | None = None,
 ) -> None:
     sector_rows = {str(row["sector"]): row for _, row in summary.iterrows()}
     sectors = [s for s in SECTOR_ORDER if s in sector_rows]
@@ -458,6 +547,10 @@ def render_fundamentals_matrix(
       --sf-badge-out-fg:#0369A1;
       --sf-badge-out-bg:rgba(2,132,199,0.10);
       --sf-badge-out-border:rgba(2,132,199,0.28);
+      --sf-pos:#15803D;
+      --sf-pos-bg:rgba(22,163,74,0.11);
+      --sf-neg:#DC2626;
+      --sf-neg-bg:rgba(220,38,38,0.10);
     }
     .sf-theme-root.sf-theme-dark{
       --sf-surface:#0B1220;
@@ -494,6 +587,10 @@ def render_fundamentals_matrix(
       --sf-badge-out-fg:#7DD3FC;
       --sf-badge-out-bg:rgba(56,189,248,0.16);
       --sf-badge-out-border:rgba(56,189,248,0.32);
+      --sf-pos:#4ADE80;
+      --sf-pos-bg:rgba(34,197,94,0.15);
+      --sf-neg:#F87171;
+      --sf-neg-bg:rgba(248,113,113,0.15);
     }
     @media (prefers-color-scheme: dark){
       .sf-theme-root.sf-theme-auto{
@@ -531,6 +628,10 @@ def render_fundamentals_matrix(
         --sf-badge-out-fg:#7DD3FC;
         --sf-badge-out-bg:rgba(56,189,248,0.16);
         --sf-badge-out-border:rgba(56,189,248,0.32);
+        --sf-pos:#4ADE80;
+        --sf-pos-bg:rgba(34,197,94,0.15);
+        --sf-neg:#F87171;
+        --sf-neg-bg:rgba(248,113,113,0.15);
       }
     }
 
@@ -630,6 +731,29 @@ def render_fundamentals_matrix(
     .sf-range{display:block;width:100%;height:60px;overflow:visible}
     .sf-cell-empty{color:var(--sf-empty);font-size:13px;line-height:1.2;padding:6px 0}
     .sf-no-history{font-size:10px;color:var(--sf-lbl);margin-top:1px}
+
+    .sf-share-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:42px;padding:2px 4px}
+    .sf-share-val{font-size:15.5px;font-weight:800;color:var(--sf-hdr-fg);font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.1}
+    .sf-share-track{width:84%;height:5px;border-radius:999px;background:var(--sf-rail);overflow:hidden}
+    .sf-share-fill{height:100%;border-radius:999px}
+
+    .sf-ytd-cell{display:flex;align-items:center;justify-content:center;min-height:40px;padding:2px 0}
+    .sf-ytd-pill{
+      display:inline-block;padding:4px 9px;border-radius:6px;
+      font-size:15.5px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.15;
+      white-space:nowrap;
+    }
+    .sf-ytd-pos{color:var(--sf-pos);background:var(--sf-pos-bg)}
+    .sf-ytd-neg{color:var(--sf-neg);background:var(--sf-neg-bg)}
+    .sf-ytd-flat{color:var(--sf-metric-fg);background:var(--sf-badge-bg)}
+
+    .sf-top3-list{display:flex;flex-direction:column;gap:3px;padding:3px 5px}
+    .sf-top3-row{display:flex;align-items:baseline;justify-content:space-between;gap:4px;line-height:1.28;white-space:nowrap}
+    .sf-top3-tkr{font-size:12px;font-weight:750;color:var(--sf-hdr-fg);letter-spacing:-0.01em}
+    .sf-top3-ret{font-size:12px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-0.02em}
+    .sf-ret-pos{color:var(--sf-pos)}
+    .sf-ret-neg{color:var(--sf-neg)}
+    .sf-ret-flat{color:var(--sf-lbl)}
     </style>
     """
 
@@ -662,6 +786,93 @@ def render_fundamentals_matrix(
     ]
     parts.extend(f"<th>{sector}</th>" for sector in sectors)
     parts.append("</tr></thead><tbody>")
+
+    # Top overview section (above Valuation): S&P weight, earnings contribution, sector YTD, Top 3 YTD stocks
+    ov_meta = overview_meta if isinstance(overview_meta, dict) else {}
+    ytd_year = ov_meta.get("ytd_year")
+    sp_total_cap_b = ov_meta.get("sp500_total_market_cap_b")
+    sp_total_ni_b = ov_meta.get("sp500_total_net_income_b")
+
+    w_vals = [
+        float(v)
+        for s in sectors
+        for v in [pd.to_numeric(pd.Series([sector_rows[s].get("sp500_weight")]), errors="coerce").iloc[0]]
+        if pd.notna(v) and np.isfinite(float(v)) and float(v) > 0
+    ]
+    e_vals = [
+        float(v)
+        for s in sectors
+        for v in [pd.to_numeric(pd.Series([sector_rows[s].get("earnings_share")]), errors="coerce").iloc[0]]
+        if pd.notna(v) and np.isfinite(float(v)) and float(v) > 0
+    ]
+    shared_max_share = max(w_vals + e_vals) if (w_vals or e_vals) else 0.35
+
+    ytd_label = f"{ytd_year} 年内涨跌幅" if ytd_year else "年内涨跌幅"
+    top3_label = f"{ytd_year} 领涨 Top 3" if ytd_year else "年内领涨 Top 3"
+
+    parts.append(f'<tr class="sf-group"><td colspan="{len(sectors) + 1}">市场权重与表现</td></tr>')
+
+    # Row 1: S&P 500 Weight
+    parts.append('<tr class="sf-data-row"><td class="sf-metric">标普权重</td>')
+    for sector in sectors:
+        row = sector_rows[sector]
+        w_val = pd.to_numeric(pd.Series([row.get("sp500_weight")]), errors="coerce").iloc[0]
+        e_val = pd.to_numeric(pd.Series([row.get("earnings_share")]), errors="coerce").iloc[0]
+        cap_b = pd.to_numeric(pd.Series([row.get("sector_market_cap_b")]), errors="coerce").iloc[0]
+        tip_parts = []
+        if pd.notna(w_val) and np.isfinite(float(w_val)):
+            tip_parts.append(f"标普500市值权重: {float(w_val):.2%}")
+        if pd.notna(cap_b) and np.isfinite(float(cap_b)):
+            cap_str = _fmt_usd_b(cap_b)
+            tot_str = f" / 标普合计 {_fmt_usd_b(sp_total_cap_b)}" if sp_total_cap_b else ""
+            tip_parts.append(f"板块总市值: {cap_str}{tot_str}")
+        if pd.notna(w_val) and pd.notna(e_val) and np.isfinite(float(w_val)) and np.isfinite(float(e_val)):
+            diff_pp = (float(w_val) - float(e_val)) * 100.0
+            tip_parts.append(f"权重 − 盈利贡献: {diff_pp:+.1f}pp")
+        parts.append(f'<td>{_share_bar_cell(w_val, shared_max_share, "var(--sf-cur)", " · ".join(tip_parts))}</td>')
+    parts.append("</tr>")
+
+    # Row 2: Earnings Share
+    parts.append('<tr class="sf-data-row"><td class="sf-metric">盈利贡献</td>')
+    for sector in sectors:
+        row = sector_rows[sector]
+        e_val = pd.to_numeric(pd.Series([row.get("earnings_share")]), errors="coerce").iloc[0]
+        w_val = pd.to_numeric(pd.Series([row.get("sp500_weight")]), errors="coerce").iloc[0]
+        ni_b = pd.to_numeric(pd.Series([row.get("sector_net_income_b")]), errors="coerce").iloc[0]
+        tip_parts = []
+        if pd.notna(e_val) and np.isfinite(float(e_val)):
+            tip_parts.append(f"标普500盈利贡献 (TTM): {float(e_val):.2%}")
+        if pd.notna(ni_b) and np.isfinite(float(ni_b)):
+            ni_str = _fmt_usd_b(ni_b)
+            tot_str = f" / 标普合计 {_fmt_usd_b(sp_total_ni_b)}" if sp_total_ni_b else ""
+            tip_parts.append(f"板块TTM净利润: {ni_str}{tot_str}")
+        if pd.notna(w_val) and pd.notna(e_val) and np.isfinite(float(w_val)) and np.isfinite(float(e_val)):
+            diff_pp = (float(e_val) - float(w_val)) * 100.0
+            tip_parts.append(f"盈利贡献 − 市值权重: {diff_pp:+.1f}pp")
+        parts.append(f'<td>{_share_bar_cell(e_val, shared_max_share, "var(--sf-avg)", " · ".join(tip_parts))}</td>')
+    parts.append("</tr>")
+
+    # Row 3: Sector YTD Return
+    parts.append(f'<tr class="sf-data-row"><td class="sf-metric">{ytd_label}</td>')
+    for sector in sectors:
+        row = sector_rows[sector]
+        ytd_val = pd.to_numeric(pd.Series([row.get("sector_ytd_return")]), errors="coerce").iloc[0]
+        etf_tkr = row.get("sector_etf_ticker")
+        etf_ytd = pd.to_numeric(pd.Series([row.get("sector_etf_ytd_return")]), errors="coerce").iloc[0]
+        tip_parts = []
+        if pd.notna(ytd_val) and np.isfinite(float(ytd_val)):
+            tip_parts.append(f"{ytd_year or ''}年内涨跌幅（成分股市值加权）: {float(ytd_val):+.2%}".strip())
+        if etf_tkr and not pd.isna(etf_tkr) and pd.notna(etf_ytd) and np.isfinite(float(etf_ytd)):
+            tip_parts.append(f"参考ETF ({etf_tkr}) YTD: {float(etf_ytd):+.2%}")
+        parts.append(f'<td>{_ytd_pill_cell(ytd_val, " · ".join(tip_parts))}</td>')
+    parts.append("</tr>")
+
+    # Row 4: Top 3 YTD Stocks in Sector
+    parts.append(f'<tr class="sf-data-row"><td class="sf-metric">{top3_label}</td>')
+    for sector in sectors:
+        row = sector_rows[sector]
+        parts.append(f'<td>{_top3_ytd_cell(row.get("top3_ytd_json"), ytd_year=ytd_year)}</td>')
+    parts.append("</tr>")
 
     for group_name, specs in MATRIX_METRIC_GROUPS:
         parts.append(f'<tr class="sf-group"><td colspan="{len(sectors) + 1}">{group_name}</td></tr>')
@@ -728,6 +939,8 @@ def render_sector_fundamentals() -> None:
     if tnx_10y is not None:
         meta_pills.append(f"10Y美债 {tnx_10y:.2%}")
 
+    overview_meta = meta.get("overview", {}) if isinstance(meta, dict) else {}
+
     render_fundamentals_matrix(
         summary,
         history,
@@ -735,6 +948,7 @@ def render_sector_fundamentals() -> None:
         snapshots=snapshots,
         meta_pills=meta_pills,
         tnx_10y=tnx_10y,
+        overview_meta=overview_meta,
     )
 
     bank_reg = meta.get("financials_bank_regulatory", {}) if isinstance(meta, dict) else {}
@@ -742,7 +956,7 @@ def render_sector_fundamentals() -> None:
     bank_matched = bank_reg.get("matched_count", 0)
     bank_candidates = bank_reg.get("candidate_count", 0)
     st.caption(
-        f"悬停任意单元格可查看精确现值、较 5Y 均值偏离度、FY1→FY2 一致预期增速、历史低/均/高及观测期数。"
+        f"悬停任意单元格可查看精确现值、权重/盈利差额、参考 ETF 涨跌幅、Top 3 公司全称、较 5Y 均值偏离度与历史区间。"
         f"Forward P/E 与 PEG 的历史区间随定期快照自动沉淀；"
         f"Financials 的 NIM / NPL / CET1 来自 FDIC BankFind Suite（覆盖 {bank_matched}/{bank_candidates}，最新监管期 {bank_date}）；"
         f"Real Estate 的 FFO 为公开财报推导 proxy。"
@@ -753,6 +967,7 @@ def render_sector_fundamentals() -> None:
             f"""
     - **数据源**：{source_note}。
     - **Universe**：当前 S&P 500 成分股及其 GICS Sector；历史部分为 current-constituent backcast，存在 survivorship bias。
+    - **市场权重与表现（顶部四行）**：`标普权重` 为各板块总市值占标普 500 合计总市值比例，`盈利贡献` 为板块 TTM 总净利润占标普 500 合计 TTM 总净利润比例（均已对 `GOOGL/GOOG`、`FOXA/FOX`、`NWSA/NWS` 等双类股去重，避免重复统计）；`年内涨跌幅` 采用板块成分股年初市值加权价格涨幅（悬停同时提供 SPDR 板块 ETF `XLK–XLF` YTD 作为对照）；`年内领涨 Top 3` 展示各板块年内涨幅居前的 3 只成分股（要求具有上年末有效收盘价且已对双类股去重）。
     - **完整财年门控**：年度历史与 5Y 区间仅纳入市值权重覆盖 ≥ 70% 且成分股覆盖 ≥ 50% 的完整财年，自动剔除尚未出完年报的半年度/少数非自然年样本。
     - **P/E (TTM) / Forward P/E / PEG**：覆盖全部 11 个板块。P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时采用同口径 **Forward P/E ÷ Non-GAAP FY1→FY2 一致预期盈利增速(%)**（负增长板块留空）。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累；其中 `Information Technology` 与 `Communication Services` 的 Forward P/E 已补充 5Y 历史基准序列（`sp500_sector_forward_pe_seed.csv`，来源 MacroMicro 历史图表）并与后续快照自动合并。
     - **ERP (vs 10Y)**：股权风险溢价 = 盈利收益率 `(1 / P/E TTM)` − 10 年期美债收益率（`^TNX`）；5Y 历史区间对应各财年年末 10Y 美债利率。

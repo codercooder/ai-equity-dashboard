@@ -39,6 +39,28 @@ SECTOR_ORDER = [
     "Financials",
 ]
 
+SECTOR_ETFS = {
+    "Information Technology": "XLK",
+    "Communication Services": "XLC",
+    "Consumer Discretionary": "XLY",
+    "Consumer Staples": "XLP",
+    "Health Care": "XLV",
+    "Industrials": "XLI",
+    "Materials": "XLB",
+    "Energy": "XLE",
+    "Utilities": "XLU",
+    "Real Estate": "XLRE",
+    "Financials": "XLF",
+}
+
+# Secondary share classes of dual-class S&P 500 issuers whose consolidated
+# market_cap and net_income in Yahoo Finance duplicate the primary share class.
+DUAL_CLASS_PRIMARY = {
+    "GOOG": "GOOGL",
+    "FOX": "FOXA",
+    "NWS": "NWSA",
+}
+
 FDIC_API = "https://api.fdic.gov/banks"
 BANK_SUBINDUSTRIES = {
     "Diversified Banks",
@@ -1311,12 +1333,175 @@ def download_prices(tickers: list[str]) -> pd.DataFrame:
     return out.sort_index()
 
 
+def _dedupe_dual_class(
+    rows: list[dict],
+    required_fields: tuple[str, ...] = (),
+) -> list[dict]:
+    """Exclude secondary share classes (e.g. GOOG) when primary class (GOOGL) has valid data."""
+    valid_tickers = {
+        str(r.get("ticker"))
+        for r in rows
+        if all(np.isfinite(finite(r.get(f))) for f in required_fields)
+    }
+    out = []
+    for r in rows:
+        t = str(r.get("ticker"))
+        primary = DUAL_CLASS_PRIMARY.get(t)
+        if primary and primary in valid_tickers:
+            continue
+        out.append(r)
+    return out
+
+
+def _compute_ytd_return(
+    price_series: pd.Series,
+    ref_latest_dt: pd.Timestamp | None = None,
+) -> float:
+    """Return split-adjusted YTD price return using prior calendar year-end close."""
+    if price_series is None or price_series.empty:
+        return np.nan
+    s = pd.to_numeric(price_series, errors="coerce").dropna().sort_index()
+    if s.empty:
+        return np.nan
+    s.index = pd.to_datetime(s.index).tz_localize(None)
+    last_dt = pd.Timestamp(s.index[-1])
+    last_px = finite(s.iloc[-1])
+    if not (np.isfinite(last_px) and last_px > 0):
+        return np.nan
+    if ref_latest_dt is not None and (pd.Timestamp(ref_latest_dt) - last_dt).days > 14:
+        return np.nan
+    ytd_year = int(pd.Timestamp(ref_latest_dt).year) if ref_latest_dt is not None else int(last_dt.year)
+    prev_s = s.loc[s.index.year == ytd_year - 1]
+    if prev_s.empty:
+        return np.nan
+    # Require a valid December close in the prior year so mid-year IPOs/spinoffs aren't distorted
+    if int(pd.Timestamp(prev_s.index[-1]).month) < 12:
+        return np.nan
+    base_px = finite(prev_s.iloc[-1])
+    if not (np.isfinite(base_px) and base_px > 0):
+        return np.nan
+    ret = last_px / base_px - 1.0
+    return float(ret) if -0.98 <= ret <= 15.0 else np.nan
+
+
+def _compute_sector_overview(
+    current_rows: list[dict],
+    prices: pd.DataFrame,
+    security_map: dict[str, str],
+) -> tuple[dict[str, dict], dict]:
+    """Compute S&P 500 sector weight, TTM earnings share, sector YTD return, and top 3 YTD stocks."""
+    ref_latest_dt: pd.Timestamp | None = None
+    if isinstance(prices, pd.DataFrame) and not prices.empty:
+        ref_latest_dt = pd.Timestamp(prices.index.max()).tz_localize(None)
+
+    for r in current_rows:
+        t = str(r.get("ticker") or "")
+        r["security"] = security_map.get(t, t)
+        if isinstance(prices, pd.DataFrame) and t in prices.columns:
+            r["ytd_return"] = _compute_ytd_return(prices[t], ref_latest_dt)
+        else:
+            r["ytd_return"] = np.nan
+
+    # Deduplicate dual-class issuers so Alphabet/Fox/News Corp are never double-counted
+    cap_rows = [
+        r
+        for r in _dedupe_dual_class(current_rows, ("market_cap",))
+        if finite(r.get("market_cap")) > 0
+    ]
+    ni_rows = [
+        r
+        for r in _dedupe_dual_class(current_rows, ("market_cap", "net_income"))
+        if finite(r.get("market_cap")) > 0
+    ]
+
+    sec_caps: dict[str, float] = {
+        sec: float(sum(finite(r["market_cap"]) for r in cap_rows if r.get("sector") == sec))
+        for sec in SECTOR_ORDER
+    }
+    sec_nis: dict[str, float] = {
+        sec: float(sum(finite(r["net_income"]) for r in ni_rows if r.get("sector") == sec))
+        for sec in SECTOR_ORDER
+    }
+    sp500_total_cap = float(sum(sec_caps.values()))
+    sp500_total_ni = float(sum(sec_nis.values()))
+
+    overview_by_sector: dict[str, dict] = {}
+    for sec in SECTOR_ORDER:
+        sp500_weight = safe_div(sec_caps[sec], sp500_total_cap) if sp500_total_cap > 0 else np.nan
+        earnings_share = safe_div(sec_nis[sec], sp500_total_ni) if sp500_total_ni > 0 else np.nan
+
+        etf_ticker = SECTOR_ETFS.get(sec, "")
+        etf_ytd = (
+            _compute_ytd_return(prices[etf_ticker], ref_latest_dt)
+            if isinstance(prices, pd.DataFrame) and etf_ticker in prices.columns
+            else np.nan
+        )
+
+        sec_ytd_rows = [
+            r
+            for r in _dedupe_dual_class(
+                [row for row in current_rows if row.get("sector") == sec],
+                ("market_cap", "ytd_return"),
+            )
+            if finite(r.get("market_cap")) > 0 and np.isfinite(finite(r.get("ytd_return")))
+        ]
+
+        # Beginning-of-year market-cap weighted constituent YTD (= uncapped GICS sector price return)
+        valid_cw = [
+            r for r in sec_ytd_rows if (1.0 + finite(r["ytd_return"])) > 0.05
+        ]
+        sum_now = float(sum(finite(r["market_cap"]) for r in valid_cw))
+        sum_y0 = float(
+            sum(finite(r["market_cap"]) / (1.0 + finite(r["ytd_return"])) for r in valid_cw)
+        )
+        if sec_caps[sec] > 0 and sum_now >= 0.70 * sec_caps[sec] and sum_y0 > 0:
+            sector_ytd = sum_now / sum_y0 - 1.0
+        else:
+            sector_ytd = etf_ytd
+
+        ranked = sorted(
+            sec_ytd_rows,
+            key=lambda r: finite(r["ytd_return"]),
+            reverse=True,
+        )
+        top3 = [
+            {
+                "ticker": str(r["ticker"]),
+                "name": str(r.get("security") or r["ticker"]),
+                "ytd": round(float(r["ytd_return"]), 4),
+            }
+            for r in ranked[:3]
+        ]
+
+        overview_by_sector[sec] = {
+            "sp500_weight": sp500_weight,
+            "earnings_share": earnings_share,
+            "sector_ytd_return": sector_ytd,
+            "sector_etf_ticker": etf_ticker,
+            "sector_etf_ytd_return": etf_ytd,
+            "sector_market_cap_b": sec_caps[sec] / 1e9 if sec_caps[sec] > 0 else np.nan,
+            "sector_net_income_b": sec_nis[sec] / 1e9 if sec_caps[sec] > 0 else np.nan,
+            "top3_ytd_json": json.dumps(top3, ensure_ascii=False, separators=(",", ":")),
+        }
+
+    overview_meta = {
+        "ytd_year": int(ref_latest_dt.year) if ref_latest_dt is not None else None,
+        "ytd_as_of": ref_latest_dt.strftime("%Y-%m-%d") if ref_latest_dt is not None else None,
+        "sp500_total_market_cap_b": round(sp500_total_cap / 1e9, 2) if sp500_total_cap > 0 else None,
+        "sp500_total_net_income_b": round(sp500_total_ni / 1e9, 2) if sp500_total_ni > 0 else None,
+    }
+    return overview_by_sector, overview_meta
+
+
 def _upsert_snapshots(summary_df: pd.DataFrame) -> pd.DataFrame:
     snapshot_cols = [
         "as_of",
         "sector",
         "constituents",
         "coverage_pct",
+        "sp500_weight",
+        "earnings_share",
+        "sector_ytd_return",
         "pe_ttm",
         "forward_pe",
         "peg_ratio",
@@ -1568,10 +1753,14 @@ def main():
     )
     fdic_bank_metrics = build_financial_bank_metrics(constituents)
     tickers = constituents["ticker"].tolist()
-    prices = download_prices(tickers + ["^TNX"])
+    etf_tickers = [t for t in SECTOR_ETFS.values() if t not in tickers]
+    prices = download_prices(tickers + ["^TNX"] + etf_tickers)
     tnx_latest, tnx_by_year = _load_tnx_yields(prices)
     sector_map = dict(
         zip(constituents["ticker"], constituents["sector"])
+    )
+    security_map = dict(
+        zip(constituents["ticker"], constituents["security"])
     )
     wiki_sector_counts = constituents["sector"].value_counts().to_dict()
 
@@ -1610,6 +1799,11 @@ def main():
 
     # Phase 2: enrich forward multiples AFTER all statements succeed
     _enrich_forward_metrics(current_rows)
+    overview_by_sector, overview_meta = _compute_sector_overview(
+        current_rows,
+        prices,
+        security_map,
+    )
 
     sector_cap_maps: dict[str, dict[str, float]] = {}
     sector_total_caps: dict[str, float] = {}
@@ -1748,7 +1942,18 @@ def main():
                 existing_summary["sector"].astype(str) == sector_name
             ]
             if not prev_sec.empty:
-                summary_rows.append(prev_sec.iloc[0].to_dict())
+                prev_dict = prev_sec.iloc[0].to_dict()
+                ov_fresh = overview_by_sector.get(sector_name, {})
+                for ov_k, ov_v in ov_fresh.items():
+                    if ov_k == "top3_ytd_json":
+                        if ov_v and ov_v != "[]":
+                            prev_dict[ov_k] = ov_v
+                    elif ov_k == "sector_etf_ticker":
+                        if ov_v:
+                            prev_dict[ov_k] = ov_v
+                    elif np.isfinite(finite(ov_v)) and not np.isfinite(finite(prev_dict.get(ov_k))):
+                        prev_dict[ov_k] = ov_v
+                summary_rows.append(prev_dict)
                 preserved_sectors.append(sector_name)
                 print(
                     f"WARN {sector_name}: low current coverage "
@@ -1778,10 +1983,12 @@ def main():
             if not hist_df.empty and "sector" in hist_df.columns
             else pd.DataFrame()
         )
+        ov = overview_by_sector.get(sector_name, {})
         row = {
             "sector": sector_name,
             "as_of": as_of,
             "constituents": len(cur_members),
+            **ov,
             **cur,
         }
         for col in metric_cols:
@@ -1846,6 +2053,7 @@ def main():
         "as_of": as_of,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "tnx_10y_yield": round(float(tnx_latest), 5) if np.isfinite(tnx_latest) else None,
+        "overview": overview_meta,
         "source": (
             "S&P 500 constituents from Wikipedia; company financial statements, "
             "consensus forward multiples, market cap and prices from Yahoo Finance via yfinance; "
@@ -1931,11 +2139,21 @@ def main():
         encoding="utf-8",
     )
 
-    print(
-        summary_df[
-            ["sector", "coverage_pct", "pe_ttm", "forward_pe", "erp_10y", "shareholder_yield"]
-        ].to_string(index=False)
-    )
+    print_cols = [
+        c
+        for c in [
+            "sector",
+            "sp500_weight",
+            "earnings_share",
+            "sector_ytd_return",
+            "pe_ttm",
+            "forward_pe",
+            "erp_10y",
+            "coverage_pct",
+        ]
+        if c in summary_df.columns
+    ]
+    print(summary_df[print_cols].to_string(index=False))
 
 
 if __name__ == "__main__":

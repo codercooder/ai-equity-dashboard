@@ -14,6 +14,7 @@ SUMMARY_PATH = DATA_DIR / "sp500_sector_fundamentals.csv"
 HISTORY_PATH = DATA_DIR / "sp500_sector_fundamentals_history.csv"
 SNAPSHOTS_PATH = DATA_DIR / "sp500_sector_fundamentals_snapshots.csv"
 FORWARD_PE_SEED_PATH = DATA_DIR / "sp500_sector_forward_pe_seed.csv"
+LONG_HISTORY_PATH = DATA_DIR / "sp500_sector_10y_history.csv"
 BANK_HISTORY_PATH = DATA_DIR / "financials_bank_regulatory_history.csv"
 META_PATH = DATA_DIR / "sp500_sector_fundamentals_meta.json"
 
@@ -87,6 +88,7 @@ def _data_stamp() -> tuple[int, ...]:
             HISTORY_PATH,
             SNAPSHOTS_PATH,
             FORWARD_PE_SEED_PATH,
+            LONG_HISTORY_PATH,
             BANK_HISTORY_PATH,
             META_PATH,
         )
@@ -96,10 +98,11 @@ def _data_stamp() -> tuple[int, ...]:
 @st.cache_data(ttl=300, show_spinner=False)
 def _load_data_cached(_stamp: tuple[int, ...]):
     if not SUMMARY_PATH.exists():
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}
     summary = pd.read_csv(SUMMARY_PATH)
     history = pd.read_csv(HISTORY_PATH) if HISTORY_PATH.exists() else pd.DataFrame()
     bank_history = pd.read_csv(BANK_HISTORY_PATH) if BANK_HISTORY_PATH.exists() else pd.DataFrame()
+    long_history = pd.read_csv(LONG_HISTORY_PATH) if LONG_HISTORY_PATH.exists() else pd.DataFrame()
     snapshots = pd.read_csv(SNAPSHOTS_PATH) if SNAPSHOTS_PATH.exists() else pd.DataFrame()
     if FORWARD_PE_SEED_PATH.exists():
         try:
@@ -125,7 +128,7 @@ def _load_data_cached(_stamp: tuple[int, ...]):
             meta = json.loads(META_PATH.read_text(encoding="utf-8"))
         except Exception:
             meta = {}
-    return summary, history, bank_history, snapshots, meta
+    return summary, history, bank_history, snapshots, long_history, meta
 
 
 def load_data():
@@ -441,6 +444,36 @@ def _parse_year_history(raw_json) -> list[tuple[str, float]]:
     return out
 
 
+def _merge_year_history(
+    long_map: dict[str, float] | None,
+    raw_json,
+) -> list[tuple[str, float]]:
+    """Merge authoritative 10Y backfill history with any newer years from summary JSON."""
+    merged: dict[int, float] = {}
+    max_long_yr = -1
+    if isinstance(long_map, dict):
+        for k, v in long_map.items():
+            try:
+                yr = int(str(k))
+                vf = float(v)
+            except Exception:
+                continue
+            if np.isfinite(vf):
+                merged[yr] = vf
+                if yr > max_long_yr:
+                    max_long_yr = yr
+
+    for k, vf in _parse_year_history(raw_json):
+        if not k.isdigit():
+            continue
+        yr = int(k)
+        # Keep authoritative 10Y backfill for covered years; layer any newer complete years (2026+) on top
+        if yr > max_long_yr or yr not in merged:
+            merged[yr] = vf
+
+    return [(str(yr), merged[yr]) for yr in sorted(merged.keys())]
+
+
 def _overview_pill_cell(
     value,
     pill_cls: str,
@@ -451,6 +484,7 @@ def _overview_pill_cell(
     hist_high=None,
     hist_years=None,
     hist_json=None,
+    long_year_map: dict[str, float] | None = None,
     header_tip_lines: list[str] | None = None,
     hist_title: str = "历史区间",
 ) -> str:
@@ -472,42 +506,61 @@ def _overview_pill_cell(
         except Exception:
             return None
 
-    avg_f = _opt_f(hist_avg)
-    lo_f = _opt_f(hist_low)
-    hi_f = _opt_f(hist_high)
-    yr_pairs = _parse_year_history(hist_json)
-    try:
-        n_yrs = int(float(hist_years)) if hist_years is not None and not pd.isna(hist_years) else len(yr_pairs)
-    except Exception:
-        n_yrs = len(yr_pairs)
-
-    if avg_f is None and yr_pairs:
-        vals = [x for _, x in yr_pairs]
-        avg_f, lo_f, hi_f, n_yrs = float(np.mean(vals)), float(np.min(vals)), float(np.max(vals)), len(vals)
-
-    sub_html = ""
-    if avg_f is not None and n_yrs > 0:
-        yr_tag = f"{n_yrs}Y均"
-        sub_html = f'<div class="sf-pill-sub">{yr_tag} {fmt_pct(avg_f)}</div>'
-
+    yr_pairs = _merge_year_history(long_year_map, hist_json)
+    sub_lines: list[str] = []
     tip_lines = list(header_tip_lines or [])
-    if avg_f is not None and n_yrs > 0:
-        delta_pp = (v - avg_f) * 100.0
-        if lo_f is not None and hi_f is not None:
-            tip_lines.append(
-                f"{hist_title} ({n_yrs}年): 低 {fmt_pct(lo_f)} | 均 {fmt_pct(avg_f)} | 高 {fmt_pct(hi_f)}（较均值 {delta_pp:+.1f}pp）"
-            )
-        else:
-            tip_lines.append(f"{hist_title} ({n_yrs}年): 均 {fmt_pct(avg_f)}（较均值 {delta_pp:+.1f}pp）")
+
     if yr_pairs:
-        yearly_str = " | ".join(f"{yr}: {fmt_pct(val)}" for yr, val in yr_pairs)
-        tip_lines.append(f"逐年明细: {yearly_str}")
+        # 5Y window (latest up to 5 years)
+        p5 = yr_pairs[-5:]
+        vals5 = [x for _, x in p5]
+        avg5, lo5, hi5, n5 = float(np.mean(vals5)), float(np.min(vals5)), float(np.max(vals5)), len(vals5)
+        span5 = f"{p5[0][0]}–{p5[-1][0]}" if n5 > 1 else p5[0][0]
+        sub_lines.append(f'<div class="sf-pill-sub">{n5}Y均 {fmt_pct(avg5)}</div>')
+        tip_lines.append(
+            f"{hist_title} {n5}Y ({span5}): 低 {fmt_pct(lo5)} | 均 {fmt_pct(avg5)} | 高 {fmt_pct(hi5)}（较均值 {(v - avg5) * 100.0:+.1f}pp）"
+        )
+
+        # 10Y window (when > 5 years available, latest up to 10 years)
+        if len(yr_pairs) > 5:
+            p10 = yr_pairs[-10:]
+            vals10 = [x for _, x in p10]
+            avg10, lo10, hi10, n10 = float(np.mean(vals10)), float(np.min(vals10)), float(np.max(vals10)), len(vals10)
+            span10 = f"{p10[0][0]}–{p10[-1][0]}"
+            sub_lines.append(f'<div class="sf-pill-sub sf-pill-sub-10y">{n10}Y均 {fmt_pct(avg10)}</div>')
+            tip_lines.append(
+                f"{hist_title} {n10}Y ({span10}): 低 {fmt_pct(lo10)} | 均 {fmt_pct(avg10)} | 高 {fmt_pct(hi10)}（较均值 {(v - avg10) * 100.0:+.1f}pp）"
+            )
+
+        # Format year-by-year detail neatly in chunks of 5 years
+        recent_all = yr_pairs[-10:]
+        for start_i in range(0, len(recent_all), 5):
+            chunk = recent_all[start_i : start_i + 5]
+            prefix = "逐年明细: " if start_i == 0 else "          "
+            tip_lines.append(prefix + " | ".join(f"{yr}: {fmt_pct(val)}" for yr, val in chunk))
+    else:
+        avg_f = _opt_f(hist_avg)
+        lo_f = _opt_f(hist_low)
+        hi_f = _opt_f(hist_high)
+        try:
+            n_yrs = int(float(hist_years)) if hist_years is not None and not pd.isna(hist_years) else 0
+        except Exception:
+            n_yrs = 0
+        if avg_f is not None and n_yrs > 0:
+            sub_lines.append(f'<div class="sf-pill-sub">{n_yrs}Y均 {fmt_pct(avg_f)}</div>')
+            delta_pp = (v - avg_f) * 100.0
+            if lo_f is not None and hi_f is not None:
+                tip_lines.append(
+                    f"{hist_title} ({n_yrs}年): 低 {fmt_pct(lo_f)} | 均 {fmt_pct(avg_f)} | 高 {fmt_pct(hi_f)}（较均值 {delta_pp:+.1f}pp）"
+                )
+            else:
+                tip_lines.append(f"{hist_title} ({n_yrs}年): 均 {fmt_pct(avg_f)}（较均值 {delta_pp:+.1f}pp）")
 
     safe_tip = "&#10;".join(html.escape(line, quote=True) for line in tip_lines) if tip_lines else html.escape(val_text, quote=True)
     return (
         f'<div class="sf-cell sf-ov-cell" title="{safe_tip}">'
         f'<span class="sf-ov-pill {pill_cls}">{val_text}</span>'
-        f'{sub_html}'
+        f'{"".join(sub_lines)}'
         '</div>'
     )
 
@@ -558,6 +611,7 @@ def render_fundamentals_matrix(
     history: pd.DataFrame,
     bank_history: pd.DataFrame,
     snapshots: pd.DataFrame | None = None,
+    long_history: pd.DataFrame | None = None,
     meta_pills: list[str] | None = None,
     tnx_10y: float | None = None,
     overview_meta: dict | None = None,
@@ -792,7 +846,7 @@ def render_fundamentals_matrix(
     .sf-cell-empty{color:var(--sf-empty);font-size:13px;line-height:1.2;padding:6px 0}
     .sf-no-history{font-size:10px;color:var(--sf-lbl);margin-top:1px}
 
-    .sf-ov-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:48px;padding:2px 2px}
+    .sf-ov-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:58px;padding:2px 2px}
     .sf-ov-pill{
       display:inline-block;padding:3px 9px;border-radius:6px;
       font-size:15.5px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.15;
@@ -805,8 +859,9 @@ def render_fundamentals_matrix(
     .sf-ytd-flat{color:var(--sf-metric-fg);background:var(--sf-badge-bg)}
     .sf-pill-sub{
       font-size:11px;font-weight:650;color:var(--sf-lbl);
-      font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.1;white-space:nowrap;
+      font-variant-numeric:tabular-nums;letter-spacing:-0.01em;line-height:1.12;white-space:nowrap;
     }
+    .sf-pill-sub-10y{opacity:0.84}
 
     .sf-top3-list{display:flex;flex-direction:column;gap:3px;padding:3px 5px}
     .sf-top3-row{display:flex;align-items:baseline;justify-content:space-between;gap:4px;line-height:1.28;white-space:nowrap}
@@ -848,7 +903,34 @@ def render_fundamentals_matrix(
     parts.extend(f"<th>{sector}</th>" for sector in sectors)
     parts.append("</tr></thead><tbody>")
 
-    # Top overview section (above Valuation): Weight, Earnings Share, YTD Return (capsule + avg sub-label), Top 3 & Bottom 3
+    # Build per-sector 10Y year maps from sp500_sector_10y_history.csv (2016..2025 SEC + ETF backfill)
+    long_maps: dict[str, dict[str, dict[str, float]]] = {
+        "sp500_weight": {},
+        "earnings_share": {},
+        "annual_return": {},
+    }
+    if long_history is not None and not long_history.empty and {"year", "sector"}.issubset(long_history.columns):
+        for _, lr in long_history.iterrows():
+            sec_k = str(lr.get("sector") or "")
+            yr_v = lr.get("year")
+            if not sec_k or pd.isna(yr_v):
+                continue
+            try:
+                yr_k = str(int(float(yr_v)))
+            except Exception:
+                continue
+            for col in ("sp500_weight", "earnings_share", "annual_return"):
+                if col in long_history.columns:
+                    val = lr.get(col)
+                    if val is not None and not pd.isna(val):
+                        try:
+                            vf = float(val)
+                            if np.isfinite(vf):
+                                long_maps[col].setdefault(sec_k, {})[yr_k] = vf
+                        except Exception:
+                            pass
+
+    # Top overview section (above Valuation): Weight, Earnings Share, YTD Return (capsule + 5Y/10Y avg), Top 3 & Bottom 3
     ov_meta = overview_meta if isinstance(overview_meta, dict) else {}
     ytd_year = ov_meta.get("ytd_year")
     sp_total_cap_b = ov_meta.get("sp500_total_market_cap_b")
@@ -860,7 +942,7 @@ def render_fundamentals_matrix(
 
     parts.append(f'<tr class="sf-group"><td colspan="{len(sectors) + 1}">市场权重与表现</td></tr>')
 
-    # Row 1: S&P 500 Weight (capsule + 5Y avg)
+    # Row 1: S&P 500 Weight (capsule + 5Y/10Y avg)
     parts.append('<tr class="sf-data-row"><td class="sf-metric">标普权重</td>')
     for sector in sectors:
         row = sector_rows[sector]
@@ -887,14 +969,15 @@ def render_fundamentals_matrix(
                 hist_high=row.get("sp500_weight_5y_high"),
                 hist_years=row.get("sp500_weight_history_years"),
                 hist_json=row.get("sp500_weight_history_json"),
+                long_year_map=long_maps["sp500_weight"].get(sector),
                 header_tip_lines=hdr_lines,
-                hist_title="年末权重历史区间",
+                hist_title="年末权重区间",
             )
             + "</td>"
         )
     parts.append("</tr>")
 
-    # Row 2: Earnings Share (capsule + historical avg)
+    # Row 2: Earnings Share (capsule + 5Y/10Y avg)
     parts.append('<tr class="sf-data-row"><td class="sf-metric">盈利贡献</td>')
     for sector in sectors:
         row = sector_rows[sector]
@@ -921,14 +1004,15 @@ def render_fundamentals_matrix(
                 hist_high=row.get("earnings_share_5y_high"),
                 hist_years=row.get("earnings_share_history_years"),
                 hist_json=row.get("earnings_share_history_json"),
+                long_year_map=long_maps["earnings_share"].get(sector),
                 header_tip_lines=hdr_lines,
-                hist_title="完整财年盈利贡献区间",
+                hist_title="年度盈利贡献区间",
             )
             + "</td>"
         )
     parts.append("</tr>")
 
-    # Row 3: Sector YTD Return (green/red capsule + 5Y avg annual return)
+    # Row 3: Sector YTD Return (green/red capsule + 5Y/10Y avg annual return)
     parts.append(f'<tr class="sf-data-row"><td class="sf-metric">{ytd_label}</td>')
     for sector in sectors:
         row = sector_rows[sector]
@@ -944,7 +1028,7 @@ def render_fundamentals_matrix(
             if etf_tkr and not pd.isna(etf_tkr) and pd.notna(etf_ytd) and np.isfinite(float(etf_ytd)):
                 line1 += f" | 参考ETF ({etf_tkr}) YTD: {float(etf_ytd):+.2%}"
             hdr_lines.append(line1)
-        hist_title = f"近5年年度涨幅区间 ({etf_tkr})" if etf_tkr and not pd.isna(etf_tkr) else "近5年年度涨幅区间"
+        hist_title = f"年度涨幅区间 ({etf_tkr})" if etf_tkr and not pd.isna(etf_tkr) else "年度涨幅区间"
         parts.append(
             "<td>"
             + _overview_pill_cell(
@@ -956,6 +1040,7 @@ def render_fundamentals_matrix(
                 hist_high=row.get("sector_ytd_5y_high"),
                 hist_years=row.get("sector_ytd_history_years"),
                 hist_json=row.get("sector_ytd_history_json"),
+                long_year_map=long_maps["annual_return"].get(sector),
                 header_tip_lines=hdr_lines,
                 hist_title=hist_title,
             )
@@ -1005,7 +1090,7 @@ def render_fundamentals_matrix(
 
 
 def render_sector_fundamentals() -> None:
-    summary, history, bank_history, snapshots, meta = load_data()
+    summary, history, bank_history, snapshots, long_history, meta = load_data()
 
     if summary.empty:
         st.markdown("### S&P 500 Sector Fundamentals")
@@ -1051,6 +1136,7 @@ def render_sector_fundamentals() -> None:
         history,
         bank_history,
         snapshots=snapshots,
+        long_history=long_history,
         meta_pills=meta_pills,
         tnx_10y=tnx_10y,
         overview_meta=overview_meta,
@@ -1061,7 +1147,7 @@ def render_sector_fundamentals() -> None:
     bank_matched = bank_reg.get("matched_count", 0)
     bank_candidates = bank_reg.get("candidate_count", 0)
     st.caption(
-        f"悬停任意单元格可查看精确现值、历史低/均/高及逐年明细、参考 ETF 涨跌幅、领涨/最差 Top 3 公司全称与 5Y 偏离度。"
+        f"悬停任意单元格可查看精确现值、5Y / 10Y 历史低均高及逐年明细、参考 ETF 涨跌幅、领涨/最差 Top 3 公司全称与 5Y 偏离度。"
         f"Forward P/E 与 PEG 的历史区间随定期快照自动沉淀；"
         f"Financials 的 NIM / NPL / CET1 来自 FDIC BankFind Suite（覆盖 {bank_matched}/{bank_candidates}，最新监管期 {bank_date}）；"
         f"Real Estate 的 FFO 为公开财报推导 proxy。"
@@ -1070,9 +1156,9 @@ def render_sector_fundamentals() -> None:
     with st.expander("方法与数据质量说明"):
         st.markdown(
             f"""
-    - **数据源**：{source_note}。
+    - **数据源**：{source_note}；顶部三项 10 年历史回溯序列（`sp500_sector_10y_history.csv`，2016–2025）结合 SEC EDGAR 10-K/20-F XBRL 年报、Yahoo 12 年年末收盘价与 SPDR 板块 ETF 构建。
     - **Universe**：当前 S&P 500 成分股及其 GICS Sector；历史部分为 current-constituent backcast，存在 survivorship bias。
-    - **市场权重与表现（顶部五行）**：`标普权重` 为各板块总市值占标普 500 合计总市值比例（下方展示近 5 个年末均值，悬停查看 2021–2025 逐年明细）；`盈利贡献` 为板块 TTM 总净利润占标普 500 合计 TTM 总净利润比例（下方展示全板块完整财年均值，悬停查看逐年明细；权重与盈利均已对 `GOOGL/GOOG`、`FOXA/FOX`、`NWSA/NWS` 等双类股去重）；`年内涨跌幅` 采用板块成分股年初市值加权价格涨幅（下方均值与悬停逐年明细取自对应 SPDR 板块 ETF `XLK–XLF` 近 5 个完整自然年涨幅，避免幸存者偏差）；`领涨 Top 3` 与 `最差 Top 3` 展示各板块年内涨幅居前与垫底的 3 只成分股（要求具有上年末有效收盘价且已对双类股去重）。
+    - **市场权重与表现（顶部五行）**：`标普权重` 为各板块总市值占标普 500 合计总市值比例，`盈利贡献` 为板块 TTM 总净利润占标普 500 合计 TTM 总净利润比例（均已对 `GOOGL/GOOG`、`FOXA/FOX`、`NWSA/NWS` 等双类股去重）；`年内涨跌幅` 采用板块成分股年初市值加权价格涨幅。三行胶囊下方同时展示 **5Y 均值（2021–2025）** 与 **10Y 均值（2016–2025）**，悬停查看 5Y / 10Y 低均高及 10 年逐年明细（其中年度涨跌幅历史取自对应 SPDR 板块 ETF `XLK–XLF`；`Communication Services` 因 2018 年 GICS 行业设立，2016–2018 年采用现行成分股市值加权回溯拼接）。`领涨 Top 3` 与 `最差 Top 3` 展示各板块年内涨幅居前与垫底的 3 只成分股。
     - **完整财年门控**：年度历史与 5Y 区间仅纳入市值权重覆盖 ≥ 70% 且成分股覆盖 ≥ 50% 的完整财年，自动剔除尚未出完年报的半年度/少数非自然年样本。
     - **P/E (TTM) / Forward P/E / PEG**：覆盖全部 11 个板块。P/E (TTM) 为板块总市值 / TTM 总净利润；Forward P/E 为总市值 / 市场一致预期远期总净利润；PEG 优先取市值加权 5Y 一致预期 PEG，缺失时采用同口径 **Forward P/E ÷ Non-GAAP FY1→FY2 一致预期盈利增速(%)**（负增长板块留空）。Forward P/E 与 PEG 历史区间由 `sp500_sector_fundamentals_snapshots.csv` 定期快照自动积累；其中 `Information Technology` 与 `Communication Services` 的 Forward P/E 已补充 5Y 历史基准序列（`sp500_sector_forward_pe_seed.csv`，来源 MacroMicro 历史图表）并与后续快照自动合并。
     - **ERP (vs 10Y)**：股权风险溢价 = 盈利收益率 `(1 / P/E TTM)` − 10 年期美债收益率（`^TNX`）；5Y 历史区间对应各财年年末 10Y 美债利率。

@@ -1406,12 +1406,14 @@ def _compute_sector_overview(
     cap_rows = [
         r
         for r in _dedupe_dual_class(current_rows, ("market_cap",))
-        if finite(r.get("market_cap")) > 0
+        if np.isfinite(finite(r.get("market_cap"))) and finite(r.get("market_cap")) > 0
     ]
     ni_rows = [
         r
         for r in _dedupe_dual_class(current_rows, ("market_cap", "net_income"))
-        if finite(r.get("market_cap")) > 0
+        if np.isfinite(finite(r.get("market_cap")))
+        and finite(r.get("market_cap")) > 0
+        and np.isfinite(finite(r.get("net_income")))
     ]
 
     sec_caps: dict[str, float] = {
@@ -1480,7 +1482,7 @@ def _compute_sector_overview(
             "sector_etf_ticker": etf_ticker,
             "sector_etf_ytd_return": etf_ytd,
             "sector_market_cap_b": sec_caps[sec] / 1e9 if sec_caps[sec] > 0 else np.nan,
-            "sector_net_income_b": sec_nis[sec] / 1e9 if sec_caps[sec] > 0 else np.nan,
+            "sector_net_income_b": sec_nis[sec] / 1e9 if np.isfinite(sec_nis[sec]) else np.nan,
             "top3_ytd_json": json.dumps(top3, ensure_ascii=False, separators=(",", ":")),
         }
 

@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-11T11:34:13Z",
+  "updated_at": "2026-12-24T02:54:38Z",
   "events": [
     {
       "event_id": "d80f3d8ebcaf62b4",
@@ -150,6 +150,21 @@
       "source_url": "https://news.google.com/rss/articles/CBMirwFBVV95cUxOa3VGWUJKYllqaDFkXzBuZFlYa2V3WXF2dzVhbUdnYzFNODluRlRJeG5McEhwaXFBajZkUWRhQWdVVWFZY1J3bnlZb2FKQmpfemFOczM4cU5LejdleWlvZFZ5bi1MTTgwY2lKQWZpblo2QWg5LTZ3WlNESnMyWUlEa0lncE5GVTZXRUZOaFYzOXBDVmYtX2d6eEFQcDY5MkcyM1VrMlBZRUJLUUxnRGlF?oc=5",
       "headline": "Fed, Bank of Canada to Kick Off Year-End Round of Rate Hikes - Bloomberg",
       "detected_at": "2026-12-06T20:33:57Z"
+    },
+    {
+      "event_id": "a127fe297b569d45",
+      "kind": "point",
+      "date": "2026-12-24",
+      "label": "中东地缘 / 油价重大冲击",
+      "category": "地缘政治",
+      "importance": "High",
+      "status": "auto_high",
+      "confidence": 0.85,
+      "auto_generated": true,
+      "source": "CNBC TV18",
+      "source_url": "https://news.google.com/rss/articles/CBMi-gFBVV95cUxQNDFqVFhEbkJISE43Q3M3SUFVcWJqbzJjZ0s3YVBLbHF2RGQ1anRmY3dOeWdjbXRhSUViNXlJSW1fMVlUVXR6RFNpQjRDV2ZmWG4ta21QTkJlNVN5Z2p2bmZ6UjRHOXFPckZybVg1U3hrbURIMUt4TkRVS3k4dEdRSXh5MGNIeDFBYjdNMDN6YUkyUHRMRGFIX29DWXBGU0ZfYWRfbjVxTmdXcWVUZm11dzdoTnFnVlllLXRNNU5obHNnZFdlOFpvSktUdzlJT2REQl9PSl8yMENwQ0dTZnNFX0xfSkcwaFk0YXNXbFo5UG9DR25jZlVLdW130gH_AUFVX3lxTE5TRDRNR2JBeDN3U2RQOVgwT0p4cHZFTUpUY1NtdUp6NVNPTVNnQVppOUg0bEczWFBOeFFXbE9JVF92LUt0TzV6RUc2Z2xNLTJvc013VkY1QjNjYVdFeFhCa3YyVFNHNmw4WTlhSXN1QjVLNXVmNWRkcUh1NjZQV2hqSlR1eGFYeTdxXzVST0QzZS1NWm1vcmcxd2xGUEdiNVZFZjA1Wkc4LWEyd2FDY21iVmJGM29MTVFOSEpMTmZobkZ6dV9YdTM4M29OYzlPZUllRDQtOWpCT1VzQk8tOUJaUkl4UGdWVDAwdVdUZlhIOWI2Z20tSU1YZ1plX2dqcw?oc=5",
+      "headline": "Brent eases to $90 on Trump’s signals of no immediate Iran strikes even as tanker attacks persist - CNBC TV18",
+      "detected_at": "2026-12-24T02:54:37Z"
     }
   ],
   "scheduled_events": [
@@ -286,9 +301,9 @@
   ],
   "last_run": {
     "changed": true,
-    "discovered_count": 0,
+    "discovered_count": 1,
     "scheduled_count": 8,
-    "persisted_events": 10,
+    "persisted_events": 11,
     "persisted_scheduled": 10,
     "failures": []
   }

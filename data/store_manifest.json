@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-25T02:22:47Z",
+  "updated_at_utc": "2026-12-26T02:11:46Z",
   "stocks_as_of": "2026-12-24",
-  "benchmarks_as_of": "2026-12-25",
+  "benchmarks_as_of": "2026-12-26",
   "tickers_count": 56,
   "stats": {
     "stocks_as_of": "2026-12-24",
-    "benchmarks_as_of": "2026-12-25",
+    "benchmarks_as_of": "2026-12-26",
     "price_source": "alpaca+yahoo_fallback",
     "tickers_covered": 56,
     "trailing_pe_covered": 50,
@@ -35,7 +35,7 @@
       ],
       "description": "Adjusted EOD closing prices for all 56 AI universe tickers.",
       "exists": true,
-      "size_bytes": 235518
+      "size_bytes": 235301
     },
     "ai_stocks_eod_regular": {
       "path": "data/ai_stocks_eod_regular.csv.gz",
@@ -50,7 +50,7 @@
       ],
       "description": "Unadjusted regular EOD closing prices for all 56 AI universe tickers.",
       "exists": true,
-      "size_bytes": 242520
+      "size_bytes": 242896
     },
     "ai_stocks_eod_volume": {
       "path": "data/ai_stocks_eod_volume.csv.gz",
@@ -65,7 +65,7 @@
       ],
       "description": "Daily trading volume matrix (rolling 220 trading days).",
       "exists": true,
-      "size_bytes": 39032
+      "size_bytes": 38986
     },
     "market_benchmarks_eod": {
       "path": "data/market_benchmarks_eod.csv.gz",
@@ -79,7 +79,7 @@
       ],
       "description": "Macro & equity benchmarks (^DJI, ^GSPC, ^IXIC, ^NDX, IWD, IWF, ^NBI, ^BKX, ^TNX, ^VIX, BTC, Gold, Brent, Copper, DXY).",
       "exists": true,
-      "size_bytes": 112892
+      "size_bytes": 112895
     },
     "ai_universe_meta": {
       "path": "data/ai_universe_meta.json",
@@ -96,7 +96,7 @@
       ],
       "description": "Per-ticker USD market cap, trailing/forward P/E & P/S, growth rates, margins, next earnings date, and EOD print.",
       "exists": true,
-      "size_bytes": 39284
+      "size_bytes": 39287
     },
     "ai_universe_snapshots": {
       "path": "data/ai_universe_snapshots.csv",
@@ -110,7 +110,7 @@
       ],
       "description": "Daily universe-level summary snapshots for historical audit & replay.",
       "exists": true,
-      "size_bytes": 9065
+      "size_bytes": 9067
     },
     "ai_valuation_anchors": {
       "path": "data/ai_valuation_anchors.json.gz",
@@ -142,7 +142,7 @@
       ],
       "description": "Daily idempotent archive of trailing & forward P/E and P/S per ticker.",
       "exists": true,
-      "size_bytes": 20259
+      "size_bytes": 20258
     },
     "ai_eps_revision_snapshots": {
       "path": "data/ai_eps_revision_snapshots.csv",
@@ -158,7 +158,7 @@
       ],
       "description": "Daily idempotent archive of FY0 actual and FY1/FY2 consensus EPS estimates.",
       "exists": true,
-      "size_bytes": 73902
+      "size_bytes": 81892
     },
     "ai_financials_history": {
       "path": "data/ai_financials_history.json.gz",
